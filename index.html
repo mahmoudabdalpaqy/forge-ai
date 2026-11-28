@@ -57,6 +57,64 @@ pre{margin:0;padding:10px;background:#0b0d11;overflow:auto;font:12.5px/1.45 ui-m
 <script>
 const $=s=>document.querySelector(s);
 const LS=localStorage;
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Forge - free AI engineer</title>
+<style>
+:root{--bg:#0f1115;--p:#171a21;--p2:#1f2430;--t:#e8eaf0;--m:#9aa3b5;--a:#6ea8ff;--ok:#4ade80;--er:#f87171;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--t);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+#app{display:flex;flex-direction:column;height:100%;height:100dvh}
+header{display:flex;gap:8px;align-items:center;padding:8px 10px;background:var(--p);border-bottom:1px solid #2a3040}
+header b{font-size:16px}
+header .sp{flex:1}
+button,select,input,textarea{font:inherit;color:var(--t);background:var(--p2);border:1px solid #333b4d;border-radius:8px;padding:7px 10px}
+button{cursor:pointer}button.pri{background:var(--a);color:#07121f;border-color:var(--a);font-weight:600}
+button:disabled{opacity:.5}
+nav{display:flex;background:var(--p);border-bottom:1px solid #2a3040}
+nav button{flex:1;border:0;border-radius:0;background:transparent;padding:10px;color:var(--m)}
+nav button.on{color:var(--a);border-bottom:2px solid var(--a)}
+main{flex:1;min-height:0;position:relative}
+.tab{display:none;position:absolute;inset:0;overflow:auto}
+.tab.on{display:flex;flex-direction:column}
+#log{flex:1;overflow:auto;padding:12px}
+.msg{margin:0 0 12px;padding:10px 12px;border-radius:12px;white-space:pre-wrap;word-break:break-word;max-width:100%}
+.u{background:#243049;margin-left:12%}.a{background:var(--p2);margin-right:4%}
+.sys{color:var(--m);font-size:13px;text-align:center}
+.err{color:var(--er)}
+.card{background:#0b0d11;border:1px solid #2a3040;border-radius:10px;margin:8px 0;overflow:hidden}.card .hd{display:flex;align-items:center;gap:8px;padding:6px 8px;background:#161a22}.card .hd b{flex:1;font:13px ui-monospace,Menlo,monospace;color:var(--ok);word-break:break-all}.card pre{max-height:50vh;flex:none}.chip{display:inline-block;background:#10281a;color:var(--ok);border-radius:6px;padding:1px 7px;margin:2px 3px 0 0;font-size:12px}
+#bar{display:flex;gap:8px;padding:8px;background:var(--p);border-top:1px solid #2a3040;align-items:flex-end}
+#inp{flex:1;resize:none;max-height:35vh;min-height:42px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px}
+.pad{padding:12px;display:flex;flex-direction:column;gap:10px}
+label{font-size:13px;color:var(--m);display:block;margin-bottom:3px}
+.prov{background:var(--p);border:1px solid #2a3040;border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px}
+iframe{flex:1;border:0;background:#fff;width:100%}
+pre{margin:0;padding:10px;background:#0b0d11;overflow:auto;font:12.5px/1.45 ui-monospace,Menlo,monospace;flex:1;white-space:pre}
+#files{display:flex;gap:6px;flex-wrap:wrap;padding:8px 10px;border-bottom:1px solid #2a3040}
+#files button.on{border-color:var(--a);color:var(--a)}
+.small{font-size:12px;color:var(--m)}
+</style>
+</head>
+<body>
+<div id="app">
+<header><b>⚒ Forge</b><span class="sp"></span>
+<select id="mode"><option value="discuss">Discuss / plan</option><option value="architect">Architect / step-by-step</option><option value="build">Build</option></select>
+<button id="newp" title="New project">New</button></header>
+<div id="stat" class="small" style="padding:3px 10px;background:#12151b;border-bottom:1px solid #2a3040;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">&nbsp;</div><nav id="nav"><button data-t="chat" class="on">Chat</button><button data-t="prev">Preview</button><button data-t="code">Files</button><button data-t="set">Settings</button></nav>
+<main>
+<section class="tab on" id="t-chat"><div id="log"></div>
+<div id="bar"><textarea id="inp" dir="auto" rows="1" placeholder="I want a website / game / app..."></textarea><button class="pri" id="send">Send</button></div></section>
+<section class="tab" id="t-prev"><div class="row"><button id="reload">Reload</button><button id="runpy">Run Python</button><button id="dl">Download .zip</button><button id="undo">Undo last build</button></div><iframe id="frame" sandbox="allow-scripts allow-modals allow-forms allow-pointer-lock allow-popups"></iframe><pre id="pyout" style="flex:0 0 22%;display:none"></pre></section>
+<section class="tab" id="t-code"><div id="files"></div><pre id="src">No files yet.</pre></section>
+<section class="tab" id="t-set"><div class="pad" id="setbox"></div></section>
+</main>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+const LS=localStorage;
 const J=(k,d)=>{try{return JSON.parse(LS.getItem(k))??d}catch{return d}};
 const S=(k,v)=>LS.setItem(k,JSON.stringify(v));
 let cfg=J('forge.cfg',null);if(!cfg||!cfg.eps)cfg={eps:[{kind:'gemini',key:'',model:''},{kind:'groq',key:'',model:''},{kind:'openrouter',key:'',model:''},{kind:'ollama',key:'',model:'',on:false}]};
@@ -67,8 +125,18 @@ $('#nav').onclick=e=>{const t=e.target.dataset.t;if(!t)return;document.querySele
 function goto(t){document.querySelector(`nav button[data-t=${t}]`).click()}
 // chat ui
 function add(cls,txt){const d=document.createElement('div');d.className='msg '+cls;d.textContent=txt;$('#log').appendChild(d);$('#log').scrollTop=1e9;return d}
-function redraw(){$('#log').innerHTML='';if(!hist.length)add('sys','Tell me what you want to make. In "Discuss" mode I plan it with you step by step. Switch to "Build" and I write the files. Add a free provider in Settings first.');hist.forEach(m=>{const d=add(m.role==='user'?'u':'a',m.content);if(m.role!=='user')chips(d,m.content)})}
+function redraw(){$('#log').innerHTML='';if(!hist.length)add('sys','Tell me what you want to make. In "Discuss" mode I plan it with you step by step. Switch to "Build" and I write the files. "Architect" mode designs a bigger system with you and gives you one piece of code at a time to test in your own editor. Add a free provider in Settings first.');hist.forEach(m=>{const d=add(m.role==='user'?'u':'a',m.content);if(m.role!=='user')fill(d,m.content)})}
 function chips(d,txt){for(const f of parseFiles(txt)){const c=document.createElement('span');c.className='chip';c.textContent='✓ '+f.path;d.appendChild(c)}}
+function copyText(t){try{if(navigator.clipboard&&window.isSecureContext)return navigator.clipboard.writeText(t)}catch{}const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch{}a.remove();return Promise.resolve()}
+function fill(d,text){d.textContent='';const re=/```file:([^\n`]+)\n([\s\S]*?)\n```/g;let i=0,m;
+ const txt=s=>{if(s.trim()){const p=document.createElement('div');p.style.whiteSpace='pre-wrap';p.textContent=s.trim();d.appendChild(p)}};
+ while((m=re.exec(text))){txt(text.slice(i,m.index));i=re.lastIndex;const path=m[1].trim(),code=m[2];
+  const c=document.createElement('div');c.className='card';const hd=document.createElement('div');hd.className='hd';
+  const nm=document.createElement('b');nm.textContent=path;const bt=document.createElement('button');bt.textContent='Copy';
+  bt.onclick=()=>copyText(code).then(()=>{bt.textContent='Copied ✓';setTimeout(()=>bt.textContent='Copy',1500)});
+  const dl=document.createElement('button');dl.textContent='Save';dl.onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([code]));a.download=path.split('/').pop();a.click()};
+  hd.append(nm,bt,dl);const pre=document.createElement('pre');pre.textContent=code;c.append(hd,pre);d.appendChild(c)}
+ txt(text.slice(i))}
 function parseFiles(t){const out=[];const re=/```file:([^\n`]+)\n([\s\S]*?)\n```/g;let m;while((m=re.exec(t)))out.push({path:m[1].trim().replace(/^\/+/,''),content:m[2]});return out}
 function stripCode(t){return t.replace(/```file:([^\n`]+)\n[\s\S]*?\n```/g,(_,p)=>`[file: ${p.trim()}]`)}
 // prompts
@@ -80,7 +148,12 @@ Modes:
 <full file content>
 \`\`\`
 Always output COMPLETE files (never diffs or "rest unchanged"). Before the files write 1-3 short sentences; after them, a short summary of what to try.
-Runtime rules: the preview runs in a browser sandbox. Web apps and games: plain HTML/CSS/JS (no build step; load libraries from a CDN such as cdn.jsdelivr.net if needed). Keep a single entry point index.html; other .css/.js files are linked by relative path and will be inlined. Python: put it in main.py (runs in Pyodide, stdlib plus pure-python packages). For other languages or mobile apps (Flutter, Kotlin, Swift, C++, etc.) write the full project files the user can download and run elsewhere, and say clearly that it cannot run in the preview.
+- ARCHITECT (senior architect and teacher; the user will copy code into his OWN editor and test it, then come back): work in clear stages and say which stage you are in.
+ Stage 1 CLARIFY: ask a few short questions about what the system must do, users, data, scale, and where it will run.
+ Stage 2 ARCHITECTURE: split the system into components. For EACH component say which language/framework fits best and WHY (C++, Python, JavaScript, PHP, Java, C#, Go, SQL, etc., whatever is truly best), what it talks to, and its file names. Give the data flow and the build order. Write this as ONE file block named ARCHITECTURE.md. Then ask him to approve or change it.
+ Stage 3 BUILD ONE PIECE AT A TIME: after approval, output ONLY the next component per reply. Every file is a file block with its exact path and extension (e.g. src/billing/invoice.py). Then add: "How to run/test this piece" with exact commands and expected output, and "Send me back" saying what result or error to paste. Then STOP and wait for his result. Fix problems he reports before moving on. Never dump the whole system at once.
+ TEACH: he wants to learn programming. After each piece add a short "What you learned" (2-4 plain sentences about the key idea used). Use simple words, no jargon without explaining it.
+Runtime rules (for Discuss/Build previews): the preview runs in a browser sandbox. Web apps and games: plain HTML/CSS/JS (no build step; load libraries from a CDN such as cdn.jsdelivr.net if needed). Keep a single entry point index.html; other .css/.js files are linked by relative path and will be inlined. Python: put it in main.py (runs in Pyodide, stdlib plus pure-python packages). For other languages or mobile apps (Flutter, Kotlin, Swift, C++, etc.) write the full project files the user can download and run elsewhere, and say clearly that it cannot run in the preview.
 Keep code working and tested in your head. Selling: the user will SELL what you build. Use only original code and permissive libraries (MIT/Apache/BSD), no copyrighted art, music, fonts or brand imitation; draw with CSS/SVG/canvas or say which CC0 assets are needed. In BUILD mode always also output a file THIRD_PARTY.md listing every library/font/asset used with its licence and source URL, and say honestly if you are unsure of a licence. Prefer small, readable files.`;
 function ctx(){let s='';let n=0;for(const[p,c]of Object.entries(files)){const piece=`\n--- ${p} ---\n${c}\n`;if(n+piece.length>70000){s+=`\n--- ${p} --- (omitted, too large)\n`;continue}s+=piece;n+=piece.length}return s?`\n\nCurrent project files:${s}`:'\n\nProject is empty.'}
 // providers: list of endpoints, tried in order, with cooldowns
@@ -123,7 +196,7 @@ async function send(){if(busy){ctl&&ctl.abort();return}
  $('#inp').value='';hist.push({role:'user',content:text});
  if(hist.length===1)$('#log').innerHTML='';add('u',text);
  const mode=$('#mode').value;
- const modeNote=mode==='build'?'[MODE: BUILD. Write the complete files now.]':'[MODE: DISCUSS. Plan and ask; do not write full code yet.]';
+ const modeNote=mode==='build'?'[MODE: BUILD. Write the complete files now.]':mode==='architect'?'[MODE: ARCHITECT. Follow the ARCHITECT stages: if there is no approved ARCHITECTURE.md yet, stay in stage 1 or 2; otherwise give only the next single component, then wait for my test result.]':'[MODE: DISCUSS. Plan and ask; do not write full code yet.]';
  const msgs=[{role:'system',content:SYS+ctx()}];
  hist.slice(-16).forEach((m,i,a)=>msgs.push({role:m.role,content:i===a.length-1&&m.role==='user'?modeNote+'\n'+stripCode(m.content):stripCode(m.content)}));
  const d=add('a','…');let out='';busy=true;$('#send').textContent='Stop';ctl=new AbortController();
@@ -140,8 +213,8 @@ async function send(){if(busy){ctl&&ctl.abort();return}
     cool(e,x);add('sys err',x.message.slice(0,200)+'  → '+(x.status===429?'cap hit, switching provider':'switching provider'));save()}}}
  busy=false;$('#send').textContent='Send';$('#stat').textContent=statusLine();
  if(out&&ok){hist.push({role:'assistant',content:out});const fs=parseFiles(out);
-  if(fs.length){snaps.push(JSON.parse(JSON.stringify(files)));for(const f of fs)files[f.path]=f.content;d.textContent=stripCode(out);chips(d,out);if(files['index.html']||fs.some(f=>/\.html?$/.test(f.path)))setTimeout(()=>{goto('prev')},400)}}
- else hist.pop();
+  if(fs.length){snaps.push(JSON.parse(JSON.stringify(files)));for(const f of fs)files[f.path]=f.content;fill(d,out);if(mode!=='architect'&&(files['index.html']||fs.some(f=>/\.html?$/.test(f.path))))setTimeout(()=>{goto('prev')},400)}}
+ else{hist.pop()}
  save()}
 $('#send').onclick=send;
 $('#inp').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();send()}});
