@@ -26,64 +26,6 @@ main{flex:1;min-height:0;position:relative}
 .u{background:#243049;margin-left:12%}.a{background:var(--p2);margin-right:4%}
 .sys{color:var(--m);font-size:13px;text-align:center}
 .err{color:var(--er)}
-.chip{display:inline-block;background:#10281a;color:var(--ok);border-radius:6px;padding:1px 7px;margin:2px 3px 0 0;font-size:12px}
-#bar{display:flex;gap:8px;padding:8px;background:var(--p);border-top:1px solid #2a3040;align-items:flex-end}
-#inp{flex:1;resize:none;max-height:35vh;min-height:42px}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px}
-.pad{padding:12px;display:flex;flex-direction:column;gap:10px}
-label{font-size:13px;color:var(--m);display:block;margin-bottom:3px}
-.prov{background:var(--p);border:1px solid #2a3040;border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px}
-iframe{flex:1;border:0;background:#fff;width:100%}
-pre{margin:0;padding:10px;background:#0b0d11;overflow:auto;font:12.5px/1.45 ui-monospace,Menlo,monospace;flex:1;white-space:pre}
-#files{display:flex;gap:6px;flex-wrap:wrap;padding:8px 10px;border-bottom:1px solid #2a3040}
-#files button.on{border-color:var(--a);color:var(--a)}
-.small{font-size:12px;color:var(--m)}
-</style>
-</head>
-<body>
-<div id="app">
-<header><b>⚒ Forge</b><span class="sp"></span>
-<select id="mode"><option value="discuss">Discuss / plan</option><option value="build">Build</option></select>
-<button id="newp" title="New project">New</button></header>
-<div id="stat" class="small" style="padding:3px 10px;background:#12151b;border-bottom:1px solid #2a3040;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">&nbsp;</div><nav id="nav"><button data-t="chat" class="on">Chat</button><button data-t="prev">Preview</button><button data-t="code">Files</button><button data-t="set">Settings</button></nav>
-<main>
-<section class="tab on" id="t-chat"><div id="log"></div>
-<div id="bar"><textarea id="inp" dir="auto" rows="1" placeholder="I want a website / game / app..."></textarea><button class="pri" id="send">Send</button></div></section>
-<section class="tab" id="t-prev"><div class="row"><button id="reload">Reload</button><button id="runpy">Run Python</button><button id="dl">Download .zip</button><button id="undo">Undo last build</button></div><iframe id="frame" sandbox="allow-scripts allow-modals allow-forms allow-pointer-lock allow-popups"></iframe><pre id="pyout" style="flex:0 0 22%;display:none"></pre></section>
-<section class="tab" id="t-code"><div id="files"></div><pre id="src">No files yet.</pre></section>
-<section class="tab" id="t-set"><div class="pad" id="setbox"></div></section>
-</main>
-</div>
-<script>
-const $=s=>document.querySelector(s);
-const LS=localStorage;
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Forge - free AI engineer</title>
-<style>
-:root{--bg:#0f1115;--p:#171a21;--p2:#1f2430;--t:#e8eaf0;--m:#9aa3b5;--a:#6ea8ff;--ok:#4ade80;--er:#f87171;color-scheme:dark}
-*{box-sizing:border-box}
-html,body{height:100%;margin:0;background:var(--bg);color:var(--t);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-#app{display:flex;flex-direction:column;height:100%;height:100dvh}
-header{display:flex;gap:8px;align-items:center;padding:8px 10px;background:var(--p);border-bottom:1px solid #2a3040}
-header b{font-size:16px}
-header .sp{flex:1}
-button,select,input,textarea{font:inherit;color:var(--t);background:var(--p2);border:1px solid #333b4d;border-radius:8px;padding:7px 10px}
-button{cursor:pointer}button.pri{background:var(--a);color:#07121f;border-color:var(--a);font-weight:600}
-button:disabled{opacity:.5}
-nav{display:flex;background:var(--p);border-bottom:1px solid #2a3040}
-nav button{flex:1;border:0;border-radius:0;background:transparent;padding:10px;color:var(--m)}
-nav button.on{color:var(--a);border-bottom:2px solid var(--a)}
-main{flex:1;min-height:0;position:relative}
-.tab{display:none;position:absolute;inset:0;overflow:auto}
-.tab.on{display:flex;flex-direction:column}
-#log{flex:1;overflow:auto;padding:12px}
-.msg{margin:0 0 12px;padding:10px 12px;border-radius:12px;white-space:pre-wrap;word-break:break-word;max-width:100%}
-.u{background:#243049;margin-left:12%}.a{background:var(--p2);margin-right:4%}
-.sys{color:var(--m);font-size:13px;text-align:center}
-.err{color:var(--er)}
 .card{background:#0b0d11;border:1px solid #2a3040;border-radius:10px;margin:8px 0;overflow:hidden}.card .hd{display:flex;align-items:center;gap:8px;padding:6px 8px;background:#161a22}.card .hd b{flex:1;font:13px ui-monospace,Menlo,monospace;color:var(--ok);word-break:break-all}.card pre{max-height:50vh;flex:none}.chip{display:inline-block;background:#10281a;color:var(--ok);border-radius:6px;padding:1px 7px;margin:2px 3px 0 0;font-size:12px}
 #bar{display:flex;gap:8px;padding:8px;background:var(--p);border-top:1px solid #2a3040;align-items:flex-end}
 #inp{flex:1;resize:none;max-height:35vh;min-height:42px}
