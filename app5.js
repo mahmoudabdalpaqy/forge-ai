@@ -17,8 +17,8 @@ send=async function(auto){if(busy)return _send5(auto);const text=$('#inp').value
  catch(x){runSave({state:'interrupted',err:redactSecrets(String(x&&x.message||x)).slice(0,120)});throw x}};
 function resumeBanner(){const r=runLoad();run=r;Forge.state.run=run;if(!r||r.state==='idle'||!r.text){runLight();return}
  runSave({state:'interrupted'});
- const d=add('sys err','⏸ A run was interrupted ('+new Date(r.startedAt||r.at).toLocaleTimeString()+'): "'+r.text.slice(0,80)+'"'+(r.partial?' — '+r.partial.length+' characters of its answer were saved.':''));
- const b=document.createElement('button');b.className='pri';b.textContent='Resume';b.onclick=()=>{b.disabled=true;
+ const d=add('sys err','⏸ The page was closed or reloaded while this request was running ('+new Date(r.startedAt||r.at).toLocaleTimeString()+'): "'+r.text.slice(0,80)+'"'+(r.partial?' — '+r.partial.length+' characters of its answer were saved.':'')+'\nتوقف الطلب لأن الصفحة أُغلقت أو أُعيد تحميلها. اضغط "Continue this request" ليكمل من حيث توقف، أو "Discard" لتجاهله.');
+ const b=document.createElement('button');b.className='pri';b.textContent='Continue this request';b.onclick=()=>{b.disabled=true;
   if(hist.length&&hist[hist.length-1].role==='user'&&hist[hist.length-1].content===r.text)hist.pop();
   $('#mode').value=r.mode||$('#mode').value;$('#inp').value=r.text;pendingCarry=r.partial||'';send()};
  const x=document.createElement('button');x.textContent='Discard';x.onclick=()=>{runSave({state:'idle',partial:'',text:''});d.remove()};

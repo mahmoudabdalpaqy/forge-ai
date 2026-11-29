@@ -33,11 +33,11 @@ function save(){
 $('#nav').onclick=e=>{const t=e.target.dataset.t;if(!t)return;Forge.state.ui.activeTab=t;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b===e.target));document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.id==='t-'+t));if(t==='prev'){const h=assemble(files),k=h==null?'\u0000none':h;if(render._last!==k)render();}if(t==='code'){showCode();if(Forge.ide&&typeof Forge.ide.onActivate==='function')Forge.ide.onActivate()}if(t==='set')settings();Forge.events.emit('tab:changed',{tab:t})};
 function goto(t){document.querySelector(`nav button[data-t=${t}]`).click()}
 // chat ui
-function add(cls,txt){const d=document.createElement('div');d.className='msg '+cls;d.textContent=redactSecrets(txt);$('#log').appendChild(d);$('#log').scrollTop=1e9;return d}
+function add(cls,txt){const d=document.createElement('div');d.className='msg '+cls;d.dir='auto';if(/(^|\s)(a|u)(\s|$)/.test(cls))d.setAttribute('translate','no');d.textContent=redactSecrets(txt);$('#log').appendChild(d);$('#log').scrollTop=1e9;return d}
 function redraw(){$('#log').textContent='';if(!hist.length)add('sys','Tell me what you want to make. In "Discuss" mode I plan it with you step by step. Switch to "Build" and I write the files. "Architect" mode designs a bigger system with you and gives you one piece of code at a time to test in your own editor. Add a free provider in Settings first.');hist.forEach(m=>{const d=add(m.role==='user'?'u':'a',m.content);if(m.role!=='user')fill(d,m.content)})}
 function chips(d,txt){for(const f of parseFiles(txt)){const c=document.createElement('span');c.className='chip';c.textContent='✓ '+f.path;d.appendChild(c)}}
 function fill(d,text){d.textContent='';const safeText=redactSecrets(text);const re=/```file:([^\n`]+)\n([\s\S]*?)\n```/g;let i=0,m;
- const txt=s=>{if(s.trim()){const p=document.createElement('div');p.style.whiteSpace='pre-wrap';p.textContent=s.trim();d.appendChild(p)}};
+ const txt=s=>{if(s.trim()){const p=document.createElement('div');p.dir='auto';p.style.whiteSpace='pre-wrap';p.textContent=s.trim();d.appendChild(p)}};
  while((m=re.exec(safeText))){txt(safeText.slice(i,m.index));i=re.lastIndex;const path=m[1].trim(),code=m[2];
   const c=document.createElement('div');c.className='card';const hd=document.createElement('div');hd.className='hd';
   const nm=document.createElement('b');nm.textContent=path;const bt=document.createElement('button');bt.textContent='Copy';
@@ -51,8 +51,9 @@ function parseFiles(t){const out=[];const re=/```file:([^\n`]+)\n([\s\S]*?)\n```
 function stripCode(t){return t.replace(/```file:([^\n`]+)\n[\s\S]*?\n```/g,(_,p)=>`[file: ${p.trim()}]`)}
 // prompts
 const SYS=`You are Forge, an expert software engineer who knows every programming language, framework and platform. You work with a non-expert user who may write Arabic or English: ALWAYS answer in the user's language.
+LANGUAGE AND TONE (very important): if the user writes Arabic, reply in simple, clear Arabic that an everyday Egyptian can understand: short sentences, plain words, no jargon. Do not mix English words into Arabic sentences except unavoidable names (a product name, a file name, a command). Do not use markdown bold/asterisks, tables or headings in chat replies; use short paragraphs and simple numbered lines. Never write raw symbols like ** or $ in prose. The user is usually NOT a developer: never quiz him about languages, frameworks or databases. Pick a sensible free default yourself, say it in one line, and move forward. Ask at most ONE simple question, only about what he wants the result to do.
 Modes:
-- DISCUSS: talk through the idea like a senior architect. Ask at most 3 short questions at a time. Propose the idea, architecture, modules, languages and stack, and a step-by-step plan. Do NOT write full code. End by asking if they want to start building.
+- DISCUSS: talk through the idea like a senior architect. Ask at most 1 simple question at a time, in plain words. Propose the idea, the main parts and a short step-by-step plan, and choose the stack yourself (free, simple) without asking him to choose. Do NOT write full code. End by asking if they want to start building.
 - BUILD: write the project. Output every file in a fenced block whose info string is file:PATH, exactly like:
 \`\`\`file:index.html
 <full file content>
