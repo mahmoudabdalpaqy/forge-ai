@@ -12,6 +12,7 @@
   var css = [
     '#forge-bg{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:radial-gradient(120% 90% at 70% 10%,#14233f 0%,#0c1424 45%,#080b12 100%)}',
     '#forge-bg canvas{position:absolute;inset:0;width:100%;height:100%;display:block}',
+    '#forge-bg .vig{position:absolute;inset:0;background:radial-gradient(ellipse 80% 80% at 50% 50%,rgba(0,0,0,0) 40%,rgba(0,0,0,.6) 100%)}',
     '#forge-bg .scrim{position:absolute;inset:0;background:linear-gradient(180deg,rgba(6,10,20,.50),rgba(6,10,20,.28) 40%,rgba(6,10,20,.55))}',
     '#forge-bg .flow{stroke-dasharray:6 14;animation:fb-flow 7s linear infinite}',
     '#forge-bg .flow.s{animation-duration:11s}',
@@ -67,28 +68,33 @@
     var wrap = doc.createElement('div');
     wrap.id = 'forge-bg';
     wrap.setAttribute('aria-hidden', 'true');
+    var cvS = doc.createElement('canvas');
+    wrap.appendChild(cvS);
     var cv = doc.createElement('canvas');
     wrap.appendChild(cv);
+    var vigEl = doc.createElement('div');
+    vigEl.className = 'vig';
+    wrap.appendChild(vigEl);
     var scrim = doc.createElement('div');
     scrim.className = 'scrim';
     wrap.appendChild(scrim);
     var ctx = cv.getContext && cv.getContext('2d');
-    if (!ctx) return wrap;
+    var sctx = cvS.getContext && cvS.getContext('2d');
+    if (!ctx || !sctx) return wrap;
     var seed = 20260101;
     function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
     var W = 0, H = 0, dpr = 1, small = false, nodes = [], streams = [], bits = [], bokeh = [], land = [], arcs = [], base = null, vig = null;
     var sprites = {};
     // Quality tiers. Start from device hints (or ?fx= / localStorage forge.fx), then step down by itself if frames run slow.
-    var TIERS = [{ dpr: 1.5, fps: 30 }, { dpr: 1, fps: 20 }, { dpr: .6, fps: 12 }], tier = 1, off = false;
+    var TIERS = [{ dpr: 2, fps: 30 }, { dpr: 1.25, fps: 24 }, { dpr: 1, fps: 20 }], tier = 0, off = false;
     (function pick() {
-      var nav = root.navigator || {}, want = '', m;
+      var want = '', m;
       try { m = /[?&]fx=(off|min|lite|full)/.exec(root.location.search); want = m ? m[1] : (root.localStorage && root.localStorage.getItem('forge.fx')) || ''; } catch (e) { }
       if (want === 'off') { off = true; return; }
       if (want === 'min') { tier = 2; return; }
       if (want === 'lite') { tier = 1; return; }
       if (want === 'full') { tier = 0; return; }
-      var weak = (nav.hardwareConcurrency && nav.hardwareConcurrency <= 4) || (nav.deviceMemory && nav.deviceMemory <= 4) || (root.innerWidth || 1200) < 700;
-      tier = weak ? 1 : 0;
+      tier = 0; // full look by default; the slow-frame watchdog lowers resolution/fps only if this device cannot keep up
     })();
     var reduce = !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
     var CODE = ['const forge = await brain.think(prompt);', 'for (const f of plan.files) write(f.path, f.code);',
@@ -127,10 +133,6 @@
       var r2 = bx.createRadialGradient(w * .05, h * .98, 0, w * .05, h * .98, Math.max(w, h) * .6);
       r2.addColorStop(0, 'rgba(255,40,120,.26)'); r2.addColorStop(1, 'rgba(255,40,120,0)');
       bx.fillStyle = r2; bx.fillRect(0, 0, w, h);
-      vig = mk(Math.round(w * dpr), Math.round(h * dpr)); var vx = vig.getContext('2d'); vx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      var vg = vx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * .35, w / 2, h / 2, Math.max(w, h) * .78);
-      vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.6)');
-      vx.fillStyle = vg; vx.fillRect(0, 0, w, h);
       // globe land points
       land = []; var st = small ? .11 : .075, la, lo, n;
       for (la = -1.35; la < 1.35; la += st) {
@@ -154,14 +156,23 @@
         var big = i < (small ? 3 : 7);
         bokeh.push({ x: rnd() * w, y: rnd() * h, r: big ? 40 + rnd() * 70 : 9 + rnd() * 22, a: big ? .05 + rnd() * .07 : .08 + rnd() * .14, vx: (rnd() - .5) * (big ? 6 : 12), vy: -2 - rnd() * (big ? 4 : 9), k: rnd() < .72 ? (rnd() < .5 ? 'c' : 'cr') : (rnd() < .5 ? 'm' : 'mr'), ph: rnd() * 6 });
       }
+      buildLayers();
     }
     function rot(p, A, T) {
       var x = p[0] * Math.cos(A) + p[2] * Math.sin(A), z = -p[0] * Math.sin(A) + p[2] * Math.cos(A), y = p[1];
       var y2 = y * Math.cos(T) - z * Math.sin(T), z2 = y * Math.sin(T) + z * Math.cos(T);
       return [x, y2, z2];
     }
-    function globe(t) {
-      var R = small ? W * .36 : Math.min(W, H) * .27, cx = small ? W * .5 : W * .76, cy = small ? H * .27 : H * .4, A = t * .16, T = .38, i;
+    // Globe: the parts that never change between frames (glow, body, rims, latitude rings, the </> mark) are drawn once into a sprite.
+    var gs = null;
+    function globeGeom() {
+      var R = small ? W * .36 : Math.min(W, H) * .27;
+      return { R: R, cx: small ? W * .5 : W * .76, cy: small ? H * .27 : H * .4 };
+    }
+    function buildGlobeSprite() {
+      var g = globeGeom(), R = g.R, cx = g.cx, cy = g.cy, S = R * 3.2, x0 = cx - R * 1.6, y0 = cy - R * 1.6;
+      var c = mk(Math.max(2, Math.round(S * dpr)), Math.max(2, Math.round(S * dpr))), keep = ctx;
+      ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, -x0 * dpr, -y0 * dpr);
       var gl = ctx.createRadialGradient(cx, cy, R * .85, cx, cy, R * 1.5);
       gl.addColorStop(0, 'rgba(70,200,255,.26)'); gl.addColorStop(1, 'rgba(70,200,255,0)');
       ctx.fillStyle = gl; ctx.fillRect(cx - R * 1.6, cy - R * 1.6, R * 3.2, R * 3.2);
@@ -170,25 +181,42 @@
       ctx.fillStyle = body; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.2832); ctx.fill();
       ctx.lineWidth = 1.2; ctx.strokeStyle = 'rgba(120,225,255,.55)'; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.2832); ctx.stroke();
       ctx.strokeStyle = 'rgba(120,225,255,.18)'; ctx.beginPath(); ctx.arc(cx, cy, R * 1.12, 0, 6.2832); ctx.stroke();
-      // lat/long lines
       ctx.strokeStyle = 'rgba(110,210,255,.10)'; ctx.lineWidth = 1;
       for (var lat = -60; lat <= 60; lat += 30) {
         ctx.beginPath(); var first = true;
         for (var lo = 0; lo <= 360; lo += 12) {
-          var la = lat * .01745, lr = lo * .01745, q = rot([Math.cos(la) * Math.cos(lr), Math.sin(la), Math.cos(la) * Math.sin(lr)], A, T);
+          var la = lat * .01745, lr = lo * .01745, q = rot([Math.cos(la) * Math.cos(lr), Math.sin(la), Math.cos(la) * Math.sin(lr)], 0, .38);
           if (q[2] > 0) { if (first) { ctx.moveTo(cx + q[0] * R, cy - q[1] * R); first = false; } else ctx.lineTo(cx + q[0] * R, cy - q[1] * R); } else first = true;
         }
         ctx.stroke();
       }
-      // land dots
-      var ds = small ? 1.5 : 1.9;
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(3, R * .035); ctx.strokeStyle = 'rgba(140,235,255,.16)';
+      var e = R * .42; ctx.beginPath();
+      ctx.moveTo(cx - e * .35, cy - e * .55); ctx.lineTo(cx - e * .85, cy); ctx.lineTo(cx - e * .35, cy + e * .55);
+      ctx.moveTo(cx + e * .35, cy - e * .55); ctx.lineTo(cx + e * .85, cy); ctx.lineTo(cx + e * .35, cy + e * .55);
+      ctx.moveTo(cx + e * .1, cy - e * .7); ctx.lineTo(cx - e * .1, cy + e * .7); ctx.stroke();
+      ctx = keep;
+      gs = { c: c, x: x0, y: y0, s: S };
+    }
+    var gpx = [], gpy = [], gpz = [];
+    function globe(t) {
+      var g = globeGeom(), R = g.R, cx = g.cx, cy = g.cy, A = t * .16, T = .38, i;
+      if (gs) ctx.drawImage(gs.c, gs.x, gs.y, gs.s, gs.s);
+      // land dots: rotate once, then one batched fill per brightness pass (was one fillRect call per dot)
+      var cA = Math.cos(A), sA = Math.sin(A), cT = Math.cos(T), sT = Math.sin(T), ds = small ? 1.5 : 1.9, n = land.length;
+      for (i = 0; i < n; i++) {
+        var P = land[i], x = P[0] * cA + P[2] * sA, z = -P[0] * sA + P[2] * cA, y = P[1];
+        gpx[i] = x; gpy[i] = y * cT - z * sT; gpz[i] = y * sT + z * cT;
+      }
       for (var pass = 0; pass < 3; pass++) {
         ctx.fillStyle = pass === 0 ? 'rgba(90,200,255,.30)' : pass === 1 ? 'rgba(120,225,255,.6)' : 'rgba(190,245,255,.95)';
-        for (i = 0; i < land.length; i++) {
-          var p = rot(land[i], A, T), zz = p[2];
+        ctx.beginPath();
+        for (i = 0; i < n; i++) {
+          var zz = gpz[i];
           if (zz <= 0) continue;
-          if ((pass === 0 && zz < .35) || (pass === 1 && zz >= .35 && zz < .7) || (pass === 2 && zz >= .7)) ctx.fillRect(cx + p[0] * R - ds / 2, cy - p[1] * R - ds / 2, ds, ds);
+          if ((pass === 0 && zz < .35) || (pass === 1 && zz >= .35 && zz < .7) || (pass === 2 && zz >= .7)) ctx.rect(cx + gpx[i] * R - ds / 2, cy - gpy[i] * R - ds / 2, ds, ds);
         }
+        ctx.fill();
       }
       // arcs with moving heads
       for (i = 0; i < arcs.length; i++) {
@@ -206,12 +234,6 @@
           prev = pr;
         }
       }
-      // </> in the core
-      ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(3, R * .035); ctx.strokeStyle = 'rgba(140,235,255,.16)';
-      var e = R * .42; ctx.beginPath();
-      ctx.moveTo(cx - e * .35, cy - e * .55); ctx.lineTo(cx - e * .85, cy); ctx.lineTo(cx - e * .35, cy + e * .55);
-      ctx.moveTo(cx + e * .35, cy - e * .55); ctx.lineTo(cx + e * .85, cy); ctx.lineTo(cx + e * .35, cy + e * .55);
-      ctx.moveTo(cx + e * .1, cy - e * .7); ctx.lineTo(cx - e * .1, cy + e * .7); ctx.stroke(); ctx.restore();
     }
     function panel(x, y, w, h) {
       ctx.fillStyle = 'rgba(8,22,44,.45)'; ctx.fillRect(x, y, w, h);
@@ -248,69 +270,118 @@
       ctx.lineWidth = 9;
       for (i = 0; i < segs.length; i++) { ctx.strokeStyle = segs[i][1]; ctx.beginPath(); ctx.arc(dx, dy, dr, a0 + sp, a0 + sp + 6.2832 * segs[i][0] - .12); ctx.stroke(); a0 += 6.2832 * segs[i][0]; }
     }
-    function draw(t, dt) {
-      var i, k;
-      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(base, 0, 0); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      // volumetric light shafts
+    // ---- layers ----
+    // Static layer (drawn once per resize into its own canvas): backdrop, light shafts, grid verticals, horizon glow, code text, flare.
+    // Vignette is a CSS gradient. Only the moving parts are redrawn each frame.
+    var hzY = 0;
+    function bitSprite(ch, sz, hot) {
+      var key = ch + sz + (hot ? 'h' : 'c');
+      if (bitSprites[key]) return bitSprites[key];
+      var S = sz + 4, c = mk(Math.ceil(S * dpr), Math.ceil(S * dpr)), x = c.getContext('2d');
+      x.setTransform(dpr, 0, 0, dpr, 0, 0); x.textBaseline = 'top'; x.font = sz + 'px ui-monospace,Menlo,Consolas,monospace';
+      x.fillStyle = hot ? 'rgb(255,90,140)' : 'rgb(120,225,255)'; x.fillText(ch, 1, 1);
+      return (bitSprites[key] = { c: c, s: S });
+    }
+    var bitSprites = {}, streamSpr = null;
+    function lineSprite(col) {
+      var c = mk(4, 128), x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 128);
+      g.addColorStop(0, 'rgba(' + col + ',0)'); g.addColorStop(1, 'rgba(' + col + ',.55)'); x.fillStyle = g; x.fillRect(0, 0, 4, 128); return c;
+    }
+    function drawStatic() {
+      var keep = ctx, i; ctx = sctx;
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cvS.width, cvS.height); ctx.drawImage(base, 0, 0); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.globalCompositeOperation = 'lighter';
       for (i = 0; i < 4; i++) {
-        var ox = W * (.78 + i * .06), sw = Math.sin(t * .15 + i * 1.7) * W * .03, ang = -.5 - i * .17;
+        var ox = W * (.78 + i * .06), sw = Math.sin(i * 1.7) * W * .03, ang = -.5 - i * .17;
         var lg = ctx.createLinearGradient(ox, -20, ox + ang * H * .9, H * .9);
         lg.addColorStop(0, 'rgba(110,210,255,.13)'); lg.addColorStop(1, 'rgba(110,210,255,0)');
         ctx.fillStyle = lg; ctx.beginPath(); ctx.moveTo(ox - 10, -20); ctx.lineTo(ox + 40, -20);
         ctx.lineTo(ox + ang * H * .9 + sw + 170, H * .9); ctx.lineTo(ox + ang * H * .9 + sw - 90, H * .9); ctx.closePath(); ctx.fill();
       }
       ctx.globalCompositeOperation = 'source-over';
-      // perspective grid floor
-      var hz = H * .62, vx = W * .5;
+      var hz = H * .62, vx = W * .5, cols = small ? 12 : 24;
+      hzY = hz;
       ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(90,210,255,.20)'; ctx.beginPath();
-      var cols = small ? 12 : 24;
       for (i = -cols; i <= cols; i++) { ctx.moveTo(vx, hz); ctx.lineTo(vx + i * (W / cols) * 1.15, H); }
-      var off = (t * .06) % 1;
-      for (k = 0; k < 16; k++) { var z = (k + off) / 16, y = hz + (H - hz) * z * z; ctx.moveTo(0, y); ctx.lineTo(W, y); }
       ctx.stroke();
       var hg = ctx.createLinearGradient(0, hz - 30, 0, hz + 30); hg.addColorStop(0, 'rgba(90,210,255,0)'); hg.addColorStop(.5, 'rgba(120,230,255,.30)'); hg.addColorStop(1, 'rgba(90,210,255,0)');
       ctx.fillStyle = hg; ctx.fillRect(0, hz - 30, W, 60);
+      if (!small) {
+        ctx.textBaseline = 'top'; ctx.font = '15px ui-monospace,Menlo,Consolas,monospace'; ctx.fillStyle = 'rgba(140,200,255,.13)';
+        for (i = 0; i < CODE.length; i++) ctx.fillText(CODE[i], i % 2 ? W * .36 : 36, H * .13 + i * (H * .085));
+      }
+      ctx.globalCompositeOperation = 'lighter';
+      var fx = W * .82, fy = H * .1, fg = ctx.createLinearGradient(fx - W * .35, fy, fx + W * .35, fy);
+      fg.addColorStop(0, 'rgba(90,200,255,0)'); fg.addColorStop(.5, 'rgba(170,240,255,.20)'); fg.addColorStop(1, 'rgba(90,200,255,0)');
+      ctx.fillStyle = fg; ctx.fillRect(fx - W * .35, fy - 1.5, W * .7, 3);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx = keep;
+    }
+    function buildLayers() {
+      cvS.width = cv.width; cvS.height = cv.height; cvS.style.width = cv.style.width; cvS.style.height = cv.style.height;
+      bitSprites = {}; streamSpr = { c: lineSprite('70,210,255'), h: lineSprite('255,60,120') };
+      drawStatic(); buildGlobeSprite();
+    }
+    var segs = [[], [], [], [], [], [], [], []];
+    function draw(t, dt) {
+      var i, k, b;
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // moving grid lines (verticals are in the static layer)
+      var hz = hzY || H * .62;
+      ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(90,210,255,.20)'; ctx.beginPath();
+      var off = (t * .06) % 1;
+      for (k = 0; k < 16; k++) { var z = (k + off) / 16, y = hz + (H - hz) * z * z; ctx.moveTo(0, y); ctx.lineTo(W, y); }
+      ctx.stroke();
       globe(t);
       if (!small && W > 900) charts(t);
-      // data streams
+      // data streams: gradient sprites instead of a new gradient per stream per frame
       for (i = 0; i < streams.length; i++) {
         var s = streams[i];
         s.y += s.sp * dt; if (s.y - s.len > H) { s.y = -10; s.x = rnd() * W; }
-        var sg = ctx.createLinearGradient(0, s.y - s.len, 0, s.y), col = s.hot ? '255,60,120' : '70,210,255';
-        sg.addColorStop(0, 'rgba(' + col + ',0)'); sg.addColorStop(1, 'rgba(' + col + ',.55)');
-        ctx.strokeStyle = sg; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(s.x, s.y - s.len); ctx.lineTo(s.x, s.y); ctx.stroke();
+        ctx.drawImage(s.hot ? streamSpr.h : streamSpr.c, s.x - .75, s.y - s.len, 1.5, s.len);
       }
-      // network mesh (depth scaled)
-      var lim = small ? 110 : 150;
-      for (i = 0; i < nodes.length; i++) {
+      // network mesh: lines batched into a few strokes by brightness
+      var lim = small ? 110 : 150, nn = nodes.length;
+      for (b = 0; b < 8; b++) segs[b].length = 0;
+      for (i = 0; i < nn; i++) {
         var a = nodes[i]; a.x += a.vx * dt; a.y += a.vy * dt;
         if (a.x < 0 || a.x > W) a.vx = -a.vx; if (a.y < 0 || a.y > H * .75) a.vy = -a.vy;
-        for (k = i + 1; k < nodes.length; k++) {
-          var b = nodes[k], dx = a.x - b.x, dy = a.y - b.y, d = Math.sqrt(dx * dx + dy * dy);
-          if (d < lim) {
-            ctx.strokeStyle = (a.hot || b.hot ? 'rgba(255,80,130,' : 'rgba(90,210,255,') + ((1 - d / lim) * .36 * Math.min(a.z, b.z)).toFixed(3) + ')';
-            ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        for (k = i + 1; k < nn; k++) {
+          var nb = nodes[k], dx = a.x - nb.x, dy = a.y - nb.y, d2 = dx * dx + dy * dy;
+          if (d2 < lim * lim) {
+            var bi = Math.min(3, Math.floor(Math.sqrt(d2) / lim * 4)) + (a.hot || nb.hot ? 4 : 0), sg = segs[bi];
+            sg.push(a.x, a.y, nb.x, nb.y);
           }
         }
       }
-      for (i = 0; i < nodes.length; i++) {
-        var n = nodes[i], c = n.hot ? '255,80,130' : '110,225,255';
-        ctx.fillStyle = 'rgba(' + c + ',' + (.16 * n.z).toFixed(2) + ')'; ctx.beginPath(); ctx.arc(n.x, n.y, n.r * 4.5, 0, 6.2832); ctx.fill();
-        ctx.fillStyle = 'rgba(' + c + ',' + (.95 * n.z).toFixed(2) + ')'; ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, 6.2832); ctx.fill();
+      ctx.lineWidth = 1;
+      for (b = 0; b < 8; b++) {
+        var sgs = segs[b]; if (!sgs.length) continue;
+        var al = (1 - ((b % 4) + .5) / 4) * .36 * .75;
+        ctx.strokeStyle = (b > 3 ? 'rgba(255,80,130,' : 'rgba(90,210,255,') + al.toFixed(3) + ')';
+        ctx.beginPath();
+        for (k = 0; k < sgs.length; k += 4) { ctx.moveTo(sgs[k], sgs[k + 1]); ctx.lineTo(sgs[k + 2], sgs[k + 3]); }
+        ctx.stroke();
       }
-      // binary
-      ctx.textBaseline = 'top';
+      for (i = 0; i < nn; i++) {
+        var nd = nodes[i], gsz = nd.r * 9;
+        ctx.globalAlpha = .5 * nd.z; ctx.drawImage(nd.hot ? sprites.m : sprites.c, nd.x - gsz / 2, nd.y - gsz / 2, gsz, gsz);
+      }
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = 'rgba(110,225,255,.7)'; ctx.beginPath();
+      for (i = 0; i < nn; i++) { if (!nodes[i].hot) { ctx.moveTo(nodes[i].x + nodes[i].r, nodes[i].y); ctx.arc(nodes[i].x, nodes[i].y, nodes[i].r, 0, 6.2832); } }
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,80,130,.7)'; ctx.beginPath();
+      for (i = 0; i < nn; i++) { if (nodes[i].hot) { ctx.moveTo(nodes[i].x + nodes[i].r, nodes[i].y); ctx.arc(nodes[i].x, nodes[i].y, nodes[i].r, 0, 6.2832); } }
+      ctx.fill();
+      // floating binary from pre-rendered glyph sprites
       for (i = 0; i < bits.length; i++) {
         var q = bits[i]; q.y -= q.sp * dt; if (q.y < -20) { q.y = H + 10; q.x = rnd() * W; q.c = rnd() < .5 ? '0' : '1'; }
-        ctx.font = q.sz + 'px ui-monospace,Menlo,Consolas,monospace';
-        ctx.fillStyle = (q.hot ? 'rgba(255,90,140,' : 'rgba(120,225,255,') + q.a.toFixed(2) + ')'; ctx.fillText(q.c, q.x, q.y);
+        var bs = bitSprite(q.c, Math.round(q.sz), q.hot);
+        ctx.globalAlpha = q.a; ctx.drawImage(bs.c, q.x - 1, q.y - 1, bs.s, bs.s);
       }
-      if (!small) {
-        ctx.font = '15px ui-monospace,Menlo,Consolas,monospace'; ctx.fillStyle = 'rgba(140,200,255,.13)';
-        for (i = 0; i < CODE.length; i++) ctx.fillText(CODE[i], i % 2 ? W * .36 : 36, H * .13 + i * (H * .085));
-      }
-      // bokeh + flare (additive, soft = depth of field)
+      ctx.globalAlpha = 1;
+      // bokeh (additive, soft = depth of field)
       ctx.globalCompositeOperation = 'lighter';
       for (i = 0; i < bokeh.length; i++) {
         var o = bokeh[i]; o.x += o.vx * dt; o.y += o.vy * dt;
@@ -318,12 +389,7 @@
         ctx.globalAlpha = o.a * (.75 + .25 * Math.sin(t * .6 + o.ph));
         ctx.drawImage(sprites[o.k], o.x - o.r, o.y - o.r, o.r * 2, o.r * 2);
       }
-      ctx.globalAlpha = 1;
-      var fx = W * .82, fy = H * .1, fg = ctx.createLinearGradient(fx - W * .35, fy, fx + W * .35, fy);
-      fg.addColorStop(0, 'rgba(90,200,255,0)'); fg.addColorStop(.5, 'rgba(170,240,255,.20)'); fg.addColorStop(1, 'rgba(90,200,255,0)');
-      ctx.fillStyle = fg; ctx.fillRect(fx - W * .35, fy - 1.5, W * .7, 3);
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(vig, 0, 0); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     }
     var pauseUntil = 0, last = 0, slowSum = 0, slowN = 0, running = false, raf = root.requestAnimationFrame ? root.requestAnimationFrame.bind(root) : function (f) { return setTimeout(function () { f(Date.now()); }, 33); };
     function loop(ts) {
@@ -356,7 +422,7 @@
     wrap._setFx = function (v) {
       off = false; slowSum = 0; slowN = 0;
       if (v === 'off') { off = true; running = false; setup(); draw(3, 0); return; }
-      tier = v === 'min' ? 2 : v === 'lite' ? 1 : v === 'full' ? 0 : ((root.navigator && root.navigator.hardwareConcurrency <= 4) || (root.innerWidth || 1200) < 700 ? 1 : 0);
+      tier = v === 'min' ? 2 : v === 'lite' ? 1 : 0;
       setup();
       if (reduce) { draw(3, 0); return; }
       if (!running) { running = true; raf(loop); }

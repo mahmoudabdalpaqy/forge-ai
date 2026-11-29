@@ -163,3 +163,12 @@ pre{margin:0;padding:10px;background:#0b0d11;overflow:auto;font:12.5px/1.45 ui-m
 .factory-check{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:12.5px;color:var(--t);cursor:pointer}
 .factory-check input{width:auto;padding:0;margin:0}
 
+/* 6 tabs no longer push the page wider than a phone screen */
+nav{overflow-x:auto;max-width:100%;scrollbar-width:none}
+nav::-webkit-scrollbar{display:none}
+nav button{min-width:0;white-space:nowrap}
+@media(max-width:480px){nav button{padding:10px 4px;font-size:13px}}
+html,body{overflow-x:hidden;max-width:100vw}
+input,select,textarea{max-width:100%;min-width:0;box-sizing:border-box}
+header select{max-width:55%}
+input.u,select.u,textarea.u{margin-left:0;background:var(--p2)}
