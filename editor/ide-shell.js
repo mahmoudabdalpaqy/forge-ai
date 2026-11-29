@@ -217,7 +217,7 @@
     prevSpacer.className = 'ide-spacer';
     prevHd.append(prevTitle, prevSpacer, prevRunPy, prevReload);
 
-    const prevFrame = root.document.createElement('iframe');
+    let prevFrame = root.document.createElement('iframe');
     prevFrame.id = 'ide-prev-frame';
     prevFrame.setAttribute('sandbox', 'allow-scripts allow-modals allow-forms allow-pointer-lock');
     prevFrame.setAttribute('referrerpolicy', 'no-referrer');
@@ -530,6 +530,7 @@
         ? Forge.preview.assemble(fm)
         : (typeof root.assemble === 'function' ? root.assemble(fm) : null);
 
+      if (prevFrame.parentNode && typeof prevFrame.cloneNode === 'function' && typeof prevFrame.parentNode.replaceChild === 'function') { const nf = prevFrame.cloneNode(false); nf.removeAttribute('srcdoc'); prevFrame.parentNode.replaceChild(nf, prevFrame); prevFrame = nf; }
       prevFrame.srcdoc = html ?? '<body style="font:15px system-ui;padding:20px;color:#555">No HTML page yet. Create index.html or run Build mode.</body>';
 
       if (runChecks && typeof Forge.preview.checkWeb === 'function' && html != null) {
