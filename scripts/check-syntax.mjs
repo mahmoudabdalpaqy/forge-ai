@@ -8,6 +8,7 @@ const files = [
   'core/forge-storage.js',
   'core/forge-state.js',
   'app.js',
+  'visuals.js',
   'app2.js',
   'app3.js',
   'app4.js',
