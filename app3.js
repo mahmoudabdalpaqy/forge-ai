@@ -2,11 +2,13 @@
 KINDS.cerebras.n='Cerebras (NOT free: needs payment method)';
 KINDS.mistral.n='Mistral (NOT free: API needs billing)';
 let lastWho=null;
+// Plain-language reason for a failed model attempt (raw JSON from the provider stays in the error log, not the chat).
+function whyShort(x){const s=x&&x.status;return s===503||s===502?'is busy (high demand)':s===504?'did not answer in time':s===429?'hit its limit':s===401||s===403?'rejected the key':s===404?'is not available':s===400?'rejected the request':s===0?'cannot be reached':'had an error'}
 async function models(e){
  if(e.kind==='openrouter')return orModels(e);
  if(e.kind==='gemini'||e.kind==='groq'){
   if(!e.pool2||!e.pool2.length||Date.now()-(e.pool2At||0)>6*3600e3){try{const l=await listModels(e);
-   const rk=n=>e.kind==='gemini'?(/2\.5-flash$/.test(n)?0:/flash$/.test(n)?1:/flash-lite/.test(n)?2:/gemma-?\d.*(27|31)b/.test(n)?3:/pro/.test(n)?4:5):(/gpt-oss-120b/.test(n)?0:/qwen/.test(n)?1:/llama-3\.3-70b/.test(n)?2:/gpt-oss-20b/.test(n)?3:/llama/.test(n)?4:5);
+   const rk=n=>e.kind==='gemini'?(/preview/.test(n)?10:0)+(/2\.5-flash$/.test(n)?0:/flash$/.test(n)?1:/flash-lite/.test(n)?2:/gemma-?\d.*(27|31)b/.test(n)?3:/pro/.test(n)?4:5):(/gpt-oss-120b/.test(n)?0:/qwen/.test(n)?1:/llama-3\.3-70b/.test(n)?2:/gpt-oss-20b/.test(n)?3:/llama/.test(n)?4:5);
    e.pool2=l.filter(n=>!/exp|thinking|preview-tts|safeguard|guard/.test(n)).sort((a,b)=>rk(a)-rk(b)).slice(0,6);e.pool2At=Date.now()}catch(err){Forge.errors.record(err,'MODEL_LIST_ERROR',{kind:e.kind})}}
   const p=e.pool2||[];if(!p.length)return[e.model];if(!e.pinned){e.model=p[0];return p}return[e.model,...p.filter(n=>n!==e.model)]}
  return[e.model]}
@@ -28,12 +30,14 @@ async function ask(msgs,d,opt){opt=opt||{};let carry='',stopped=false;
    const label=epName(e).replace(/ \(.*\)/,'')+' · '+m;let got='';
    const mm=carry?msgs.concat([{role:'assistant',content:carry},{role:'user',content:CONT}]):msgs;
    d.textContent=carry;$('#stat').textContent='▶ '+label;
-   try{await stream(Object.assign({},e,{model:m}),mm,t=>{got+=t;d.textContent=carry+got;$('#log').scrollTop=1e9},ctl.signal);
+   const t0=Date.now();const tick=setInterval(()=>{if(!got&&!carry){const s=Math.round((Date.now()-t0)/1000);d.dataset.wait='1';d.textContent=`⏳ Waiting for ${label}… ${s}s. It switches to the next model by itself after ${Math.round(FIRST_MS()/1000)}s. Tap Stop to cancel.`}},1000);
+   try{await stream(Object.assign({},e,{model:m}),mm,t=>{got+=t;delete d.dataset.wait;d.textContent=carry+got;$('#log').scrollTop=1e9},ctl.signal);clearInterval(tick);e._f=0;
     e.model=e.pinned?e.model:e.model;lastWho={label,key:cfg.eps.indexOf(e)+'|'+m,ep:cfg.eps.indexOf(e)};return{out:carry+got,ok:true,stopped:false,who:label}}
-   catch(x){if(x.name==='AbortError'){stopped=true;const o=carry+got;if(!o)d.textContent='(stopped)';return{out:o,ok:!!o,stopped:true}}
+   catch(x){clearInterval(tick);delete d.dataset.wait;if(x.name==='AbortError'){stopped=true;const o=carry+got;if(!o)d.textContent='(stopped)';return{out:o,ok:!!o,stopped:true}}
+    if((x.status>=500||x.status===429)&&!got){e._f=(e._f||0)+1;if(e._f>=3){e._f=0;cool(e,x)}}
     failIt(e,m,x,it.n||1);save();const fe=Forge.errors.record(x,'MODEL_CHAIN_FAIL',{label,status:x.status});
     if(got.length>40){carry=trimOpen(carry+got);d.textContent=carry;add('sys err',`🔁 ${label} stopped mid-answer (${x.status===429?'limit':'error '+(x.status||'network')}). Handing the work so far to the next model, which continues without restarting.`)}
-    else add('sys err',`${label}: ${fe.message.slice(0,140)} → trying the next model`)}}
+    else add('sys err',`${label} ${whyShort(x)} → switching to the next model`)}}
   if(opt.list)return{out:'',ok:false,stopped:false}}
  return{out:carry,ok:false,stopped:true}}
 // collaboration

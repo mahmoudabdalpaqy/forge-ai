@@ -104,7 +104,18 @@ async function listModels(e){
  if(!r.ok)throw Forge.errors.normalizeError(new Error(j.error?.message||String(r.status)),'PROVIDER_API_ERROR',{kind:e.kind,status:r.status});
  let l=(j.data||j.models||[]).map(m=>m.id||m.name);if(e.kind==='openrouter')l=l.filter(n=>n.endsWith(':free'));return l.filter(n=>!/whisper|tts|guard|embed|playai|moderation/.test(n))}
 function pick(k,l){const pref=k==='gemini'?[/2\.5-flash$/,/flash/]:k==='groq'?[/llama-3\.3-70b/,/70b/,/qwen/]:k==='openrouter'?[/deepseek/,/nemotron-3-ultra/,/gemma-4-31b/,/qwen.*coder/,/llama.*70b/]:[/coder/,/qwen/,/llama/,/mistral/];for(const r of pref){const m=l.find(n=>r.test(n));if(m)return m}return l[0]}
+// Timeouts: no answer at all within FIRST ms, or silence for STALL ms mid-answer, counts as a failure so the chain moves on (was: waited forever).
+const FIRST_MS=()=>window.FORGE_FIRST_MS||30000,STALL_MS=()=>window.FORGE_STALL_MS||25000;
 async function stream(e,messages,onTok,signal){
+ const ac=new AbortController();let timedOut=false,tm=0;
+ const arm=ms=>{clearTimeout(tm);tm=setTimeout(()=>{timedOut=true;ac.abort()},ms)};
+ const onAbort=()=>ac.abort();
+ if(signal){if(signal.aborted)ac.abort();else signal.addEventListener('abort',onAbort,{once:true})}
+ arm(FIRST_MS());
+ try{await _stream(e,messages,onTok,ac.signal,arm)}
+ catch(x){if(timedOut&&x&&x.name==='AbortError'){const er=Forge.errors.normalizeError(new Error(epName(e)+': no answer (timed out)'),'PROVIDER_TIMEOUT',{kind:e.kind});er.status=504;er.text='timeout';throw er}throw x}
+ finally{clearTimeout(tm);if(signal)signal.removeEventListener('abort',onAbort)}}
+async function _stream(e,messages,onTok,signal,arm){
  const apiKey=getApiKey(e);
  let url,headers={'Content-Type':'application/json'},body;
  if(e.kind==='gemini'){url=`https://generativelanguage.googleapis.com/v1beta/models/${e.model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
@@ -113,7 +124,7 @@ async function stream(e,messages,onTok,signal){
  let r;try{r=await fetch(url,{method:'POST',headers,body:JSON.stringify(body),signal})}catch(x){if(x.name==='AbortError')throw x;const er=Forge.errors.normalizeError(new Error(epName(e)+': cannot connect'+(/localhost|127\./.test(url)?' (is it running? CORS/origin allowed? see Settings)':' (network/CORS)')),'PROVIDER_NETWORK_ERROR',{kind:e.kind});er.status=0;throw er}
  if(!r.ok){let t='';try{t=redactSecrets((await r.text()).slice(0,300))}catch{}const er=Forge.errors.normalizeError(new Error(`${epName(e)} ${r.status}: ${t}`),'PROVIDER_HTTP_ERROR',{kind:e.kind,status:r.status});er.status=r.status;er.retryAfter=parseFloat(r.headers.get('retry-after'))||0;er.text=t;throw er}
  const rd=r.body.getReader(),dec=new TextDecoder();let buf='',got=false;
- for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});const lines=buf.split('\n');buf=lines.pop();
+ for(;;){const{done,value}=await rd.read();if(done)break;arm(got?STALL_MS():FIRST_MS());buf+=dec.decode(value,{stream:true});const lines=buf.split('\n');buf=lines.pop();
   for(const l of lines){if(!l.startsWith('data:'))continue;const d=l.slice(5).trim();if(!d||d==='[DONE]')continue;let j;try{j=JSON.parse(d)}catch{continue}
    const tok=e.kind==='gemini'?(j.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join(''):(j.choices?.[0]?.delta?.content||'');
    if(j.error){const er=Forge.errors.normalizeError(new Error(j.error.message||'stream error'),'PROVIDER_STREAM_ERROR',{kind:e.kind});er.status=429;throw er}if(tok){got=true;onTok(tok)}}}

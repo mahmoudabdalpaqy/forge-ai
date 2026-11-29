@@ -538,7 +538,8 @@
     function lastReplyChars() {
       if (!log) return 0;
       var a = log.querySelectorAll('.a');
-      return a.length ? String(a[a.length - 1].textContent || '').length : 0;
+      var la = a.length ? a[a.length - 1] : null;
+      return la && !(la.dataset && la.dataset.wait) ? String(la.textContent || '').length : 0;
     }
     function snapFiles() {
       var m = {};
