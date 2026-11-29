@@ -30,7 +30,7 @@ function save(){
  Forge.events.emit('project:saved',{fileCount:Object.keys(cleanFiles).length,histCount:cleanHist.length});
 }
 // tabs
-$('#nav').onclick=e=>{const t=e.target.dataset.t;if(!t)return;Forge.state.ui.activeTab=t;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b===e.target));document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.id==='t-'+t));if(t==='prev')render();if(t==='code'){showCode();if(Forge.ide&&typeof Forge.ide.onActivate==='function')Forge.ide.onActivate()}if(t==='set')settings();Forge.events.emit('tab:changed',{tab:t})};
+$('#nav').onclick=e=>{const t=e.target.dataset.t;if(!t)return;Forge.state.ui.activeTab=t;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b===e.target));document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.id==='t-'+t));if(t==='prev'){const h=assemble(files),k=h==null?'\u0000none':h;if(render._last!==k)render();}if(t==='code'){showCode();if(Forge.ide&&typeof Forge.ide.onActivate==='function')Forge.ide.onActivate()}if(t==='set')settings();Forge.events.emit('tab:changed',{tab:t})};
 function goto(t){document.querySelector(`nav button[data-t=${t}]`).click()}
 // chat ui
 function add(cls,txt){const d=document.createElement('div');d.className='msg '+cls;d.textContent=redactSecrets(txt);$('#log').appendChild(d);$('#log').scrollTop=1e9;return d}
@@ -126,7 +126,7 @@ function assemble(fileMap=files){const fm=fileMap||files;let h=fm['index.html'];
  h=h.replace(/<link[^>]+href=["']([^"']+\.css)["'][^>]*>/g,(m,p)=>fm[p]!=null?`<style>${String(fm[p]).replace(/<\/style/gi,'<\\/style')}</style>`:m);
  h=h.replace(/<script([^>]*)src=["']([^"']+\.js)["']([^>]*)><\/script>/g,(m,a,p,b)=>fm[p]!=null?`<script${a}${b}>${String(fm[p]).replace(/<\/script/gi,'<\\/script')}<\/script>`:m);return h}
 function freshFrame(){const o=$('#frame');if(!o||!o.parentNode||typeof o.cloneNode!=='function'||typeof o.parentNode.replaceChild!=='function')return o;const n=o.cloneNode(false);n.removeAttribute('srcdoc');o.parentNode.replaceChild(n,o);return n}
-function render(){const h=assemble(files);freshFrame().srcdoc=h??'<body style="font:16px system-ui;padding:20px;color:#444">No HTML page yet. Ask Forge to build something in Build mode.</body>';$('#runpy').style.display=files['main.py']!=null?'':'none';Forge.events.emit('preview:rendered',{hasHtml:h!=null})}
+function render(){const h=assemble(files);render._last=h==null?'\u0000none':h;freshFrame().srcdoc=h??'<body style="font:16px system-ui;padding:20px;color:#444">No HTML page yet. Ask Forge to build something in Build mode.</body>';$('#runpy').style.display=files['main.py']!=null?'':'none';Forge.events.emit('preview:rendered',{hasHtml:h!=null})}
 $('#reload').onclick=render;
 $('#runpy').onclick=async()=>{const o=$('#pyout');o.style.display='block';o.textContent='Loading Python (first time takes a few seconds)...\n';try{const r=await runPy(files['main.py'],files);o.textContent=(r.out||'(finished, no output)')}catch(e){o.textContent=Forge.errors.record(e,'PYTHON_RUN_ERROR').message}};
 $('#undo').onclick=()=>{if(!snaps.length)return alert('Nothing to undo');files=sanitizeFilesMap(snaps.pop());save();render()};

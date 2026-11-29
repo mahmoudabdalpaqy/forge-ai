@@ -5,6 +5,7 @@
 
   const Forge = root.Forge;
   const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+  const _lastW = Object.create(null);
 
   // ---- Memory-only API Key Vault ----
   const _memKeys = new Map();
@@ -155,7 +156,10 @@
     },
     writeJson(key, value) {
       try {
-        root.localStorage.setItem(key, JSON.stringify(value));
+        const str = JSON.stringify(value);
+        if (_lastW[key] === str) return true; // unchanged: skip the multi-MB synchronous localStorage write
+        root.localStorage.setItem(key, str);
+        _lastW[key] = str;
         return true;
       } catch (err) {
         Forge.errors.record(err, 'STORAGE_WRITE_ERROR', { key });
@@ -173,7 +177,10 @@
     },
     writeText(key, value) {
       try {
-        root.localStorage.setItem(key, String(value ?? ''));
+        const str = String(value ?? '');
+        if (_lastW['t:' + key] === str) return true;
+        root.localStorage.setItem(key, str);
+        _lastW['t:' + key] = str;
         return true;
       } catch (err) {
         Forge.errors.record(err, 'STORAGE_WRITE_ERROR', { key });

@@ -529,6 +529,9 @@
       const html = typeof Forge.preview.assemble === 'function'
         ? Forge.preview.assemble(fm)
         : (typeof root.assemble === 'function' ? root.assemble(fm) : null);
+      // Same page as already shown and no checks asked for: do not rebuild the iframe (a reload on every tap felt like lag).
+      if (!runChecks && refreshPreview._last === (html == null ? '\u0000none' : html)) return;
+      refreshPreview._last = html == null ? '\u0000none' : html;
 
       if (prevFrame.parentNode && typeof prevFrame.cloneNode === 'function' && typeof prevFrame.parentNode.replaceChild === 'function') { const nf = prevFrame.cloneNode(false); nf.removeAttribute('srcdoc'); prevFrame.parentNode.replaceChild(nf, prevFrame); prevFrame = nf; }
       prevFrame.srcdoc = html ?? '<body style="font:15px system-ui;padding:20px;color:#555">No HTML page yet. Create index.html or run Build mode.</body>';

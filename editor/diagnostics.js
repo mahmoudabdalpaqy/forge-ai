@@ -340,14 +340,25 @@
       Forge.events.emit('ide:diagnostics-changed', getSummary());
     }
 
+    let lastSig = null;
     function runStaticAnalysis() {
-      staticItems.length = 0;
       const ws = Forge.ide && Forge.ide.workspace;
       const fm = (typeof Forge.state.getFiles === 'function' ? Forge.state.getFiles() : Forge.state.files) || {};
       const snapshot = {};
       for (const k of Object.keys(fm)) {
         snapshot[k] = ws ? ws.getContent(k) : fm[k];
       }
+      // Skip the full re-analysis when no file changed since the last run (tab taps used to redo it every time).
+      let sig = '';
+      for (const k of Object.keys(snapshot)) {
+        const c = String(snapshot[k] == null ? '' : snapshot[k]);
+        let h = 5381;
+        for (let i = 0; i < c.length; i++) h = ((h << 5) + h + c.charCodeAt(i)) | 0;
+        sig += k + ':' + c.length + ':' + h + '|';
+      }
+      if (sig === lastSig && staticItems.length >= 0 && lastSig !== null) return;
+      lastSig = sig;
+      staticItems.length = 0;
       for (const [filePath, content] of Object.entries(snapshot)) {
         const found = analyzeFile(filePath, content, snapshot);
         for (const d of found) staticItems.push(d);

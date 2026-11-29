@@ -78,6 +78,18 @@
     function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
     var W = 0, H = 0, dpr = 1, small = false, nodes = [], streams = [], bits = [], bokeh = [], land = [], arcs = [], base = null, vig = null;
     var sprites = {};
+    // Quality tiers. Start from device hints (or ?fx= / localStorage forge.fx), then step down by itself if frames run slow.
+    var TIERS = [{ dpr: 1.5, fps: 30 }, { dpr: 1, fps: 20 }, { dpr: .6, fps: 12 }], tier = 1, off = false;
+    (function pick() {
+      var nav = root.navigator || {}, want = '', m;
+      try { m = /[?&]fx=(off|min|lite|full)/.exec(root.location.search); want = m ? m[1] : (root.localStorage && root.localStorage.getItem('forge.fx')) || ''; } catch (e) { }
+      if (want === 'off') { off = true; return; }
+      if (want === 'min') { tier = 2; return; }
+      if (want === 'lite') { tier = 1; return; }
+      if (want === 'full') { tier = 0; return; }
+      var weak = (nav.hardwareConcurrency && nav.hardwareConcurrency <= 4) || (nav.deviceMemory && nav.deviceMemory <= 4) || (root.innerWidth || 1200) < 700;
+      tier = weak ? 1 : 0;
+    })();
     var reduce = !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
     var CODE = ['const forge = await brain.think(prompt);', 'for (const f of plan.files) write(f.path, f.code);',
       'assert.equal(test(2, 3), 5); // ok', 'git commit -m "feat: ship it"', 'npm run build && npm test', 'def run(model): return model.generate()'];
@@ -98,7 +110,7 @@
     function setup() {
       var w = root.innerWidth || 1200, h = root.innerHeight || 800;
       small = w < 700;
-      dpr = Math.min(root.devicePixelRatio || 1, small ? 2 : 3);
+      dpr = Math.min(root.devicePixelRatio || 1, TIERS[tier].dpr);
       W = w; H = h;
       cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
       cv.style.width = w + 'px'; cv.style.height = h + 'px';
@@ -313,22 +325,42 @@
       ctx.globalCompositeOperation = 'source-over';
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(vig, 0, 0); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
-    var last = 0, running = false, raf = root.requestAnimationFrame ? root.requestAnimationFrame.bind(root) : function (f) { return setTimeout(function () { f(Date.now()); }, 33); };
+    var pauseUntil = 0, last = 0, slowSum = 0, slowN = 0, running = false, raf = root.requestAnimationFrame ? root.requestAnimationFrame.bind(root) : function (f) { return setTimeout(function () { f(Date.now()); }, 33); };
     function loop(ts) {
       if (!running) return;
       raf(loop);
       if (doc.hidden) { last = ts; return; }
-      if (ts - last < 33) return;
-      var dt = Math.min(.1, (ts - (last || ts)) / 1000); last = ts;
+      if (Date.now() < pauseUntil) { last = ts; return; }
+      var iv = 1000 / TIERS[tier].fps;
+      if (ts - last < iv - 2) return;
+      var gap = ts - (last || ts), dt = Math.min(.1, gap / 1000); last = ts;
       draw(ts / 1000, dt);
+      // slow-frame watchdog: if frames arrive well late over ~25 frames, drop one quality tier; after the lowest, freeze to a still
+      if (gap > 0) { slowSum += gap; slowN++; }
+      if (slowN >= 25) {
+        var avg = slowSum / slowN; slowSum = 0; slowN = 0;
+        if (avg > iv * 1.7) {
+          if (tier < TIERS.length - 1) { tier++; setup(); } else { running = false; off = true; draw(3, 0); }
+        }
+      }
     }
     function start() {
       setup();
-      if (reduce) { draw(3, 0); return; }
+      if (reduce || off) { draw(3, 0); return; }
       if (!running) { running = true; raf(loop); }
     }
     var rt = 0;
-    root.addEventListener && root.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(function () { setup(); if (reduce) draw(3, 0); }, 150); });
+    root.addEventListener && root.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(function () { setup(); if (reduce || off) draw(3, 0); }, 150); });
+    // Keep the main thread free right when the user taps: no background frames for 0.8 s after a touch/click.
+    ['pointerdown', 'keydown'].forEach(function (ev) { doc.addEventListener(ev, function () { pauseUntil = Date.now() + 800; }, true); });
+    wrap._setFx = function (v) {
+      off = false; slowSum = 0; slowN = 0;
+      if (v === 'off') { off = true; running = false; setup(); draw(3, 0); return; }
+      tier = v === 'min' ? 2 : v === 'lite' ? 1 : v === 'full' ? 0 : ((root.navigator && root.navigator.hardwareConcurrency <= 4) || (root.innerWidth || 1200) < 700 ? 1 : 0);
+      setup();
+      if (reduce) { draw(3, 0); return; }
+      if (!running) { running = true; raf(loop); }
+    };
     wrap._start = start;
     return wrap;
   }
@@ -406,6 +438,21 @@
     doc.head.appendChild(st);
 
     var bgEl = buildBackground(); doc.body.insertBefore(bgEl, doc.body.firstChild); if (bgEl._start) bgEl._start();
+    // Settings toggle: animated background quality (stored on this device only).
+    function addFxSetting() {
+      var box = doc.querySelector('#setbox'); if (!box || box.querySelector('#fx-row')) return;
+      var row = doc.createElement('div'); row.id = 'fx-row'; row.style.cssText = 'margin:10px 0;padding:10px;border:1px solid #2a3040;border-radius:10px';
+      var lab = doc.createElement('label'); lab.textContent = 'Animated background '; lab.style.cssText = 'font-weight:600;display:block;margin-bottom:6px';
+      var sel = doc.createElement('select'); sel.id = 'fx-sel';
+      [['auto', 'Auto (adjusts itself)'], ['lite', 'Light'], ['min', 'Minimal'], ['off', 'Off (fastest, still picture)'], ['full', 'Full']].forEach(function (o) { var op = doc.createElement('option'); op.value = o[0]; op.textContent = o[1]; sel.appendChild(op); });
+      var cur = ''; try { cur = root.localStorage.getItem('forge.fx') || 'auto'; } catch (e) { cur = 'auto'; }
+      sel.value = cur;
+      sel.onchange = function () { try { root.localStorage.setItem('forge.fx', sel.value); } catch (e) { } if (bgEl._setFx) bgEl._setFx(sel.value); };
+      lab.appendChild(sel); row.appendChild(lab);
+      var note = doc.createElement('div'); note.className = 'small'; note.textContent = 'If the app feels heavy or slow to tap, choose Off.'; row.appendChild(note);
+      box.insertBefore(row, box.firstChild);
+    }
+    if (root.Forge && Forge.events && typeof Forge.events.on === 'function') Forge.events.on('tab:changed', function (p) { if (p && p.tab === 'set') addFxSetting(); });
 
     var chat = doc.querySelector('#t-chat');
     var bar = doc.querySelector('#bar');
