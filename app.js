@@ -1,30 +1,53 @@
-const $=s=>document.querySelector(s);
+// app.js — Core bootstrap, UI controllers (Chat, Preview, Code Viewer, Settings), and Provider transport.
+const $=Forge.dom.$;
 const LS=localStorage;
-const J=(k,d)=>{try{return JSON.parse(LS.getItem(k))??d}catch{return d}};
-const S=(k,v)=>LS.setItem(k,JSON.stringify(v));
-let cfg=J('forge.cfg',null);if(!cfg||!cfg.eps)cfg={eps:[{kind:'gemini',key:'',model:''},{kind:'groq',key:'',model:''},{kind:'openrouter',key:'',model:''},{kind:'ollama',key:'',model:'',on:false}]};
-let files=J('forge.files',{}), hist=J('forge.hist',[]), snaps=J('forge.snaps',[]);
-function save(){S('forge.cfg',cfg);S('forge.files',files);S('forge.hist',hist.slice(-60));S('forge.snaps',snaps.slice(-8))}
+const J=(k,d)=>Forge.storage.readJson(k,d);
+const S=(k,v)=>Forge.storage.writeJson(k,v);
+const {
+ UNSAFE_KEYS,escapeHtml,isSafeHttpUrl,sanitizeFilesMap,sanitizeHistList,
+ sanitizeProjectImport,epKeyId,getApiKey,setApiKey,clearApiKey,clearAllApiKeys,
+ hasApiKey,maskApiKey,redactSecrets,sanitizeEndpointForStorage,sanitizeCfgForStorage
+}=Forge.security;
+const {copyText,downloadBlob}=Forge.dom;
+
+let cfg=J('forge.cfg',null);
+let _hadPersistedKeys=false;
+if(!cfg||!Array.isArray(cfg.eps)){cfg={eps:[{kind:'gemini',model:''},{kind:'groq',model:''},{kind:'openrouter',model:''},{kind:'ollama',model:'',on:false}]}}
+else{cfg.eps.forEach(e=>{if(e&&typeof e==='object'&&e.key){_hadPersistedKeys=true;delete e.key}});cfg=sanitizeCfgForStorage(cfg);S('forge.cfg',cfg)}
+let files=sanitizeFilesMap(J('forge.files',{})), hist=sanitizeHistList(J('forge.hist',[])), snaps=J('forge.snaps',[]);
+if(!Array.isArray(snaps))snaps=[];
+Forge.state.cfg=cfg;Forge.state.files=files;Forge.state.hist=hist;Forge.state.snaps=snaps;
+Forge.state.getFiles=()=>files;
+Forge.state.replaceFiles=(next,reason='update')=>{files=sanitizeFilesMap(next);save();Forge.events.emit('files:changed',{count:Object.keys(files).length,reason});return files};
+
+function save(){
+ const cleanCfg=sanitizeCfgForStorage(cfg);
+ const cleanFiles=sanitizeFilesMap(files);
+ const cleanHist=sanitizeHistList(hist).slice(-60);
+ const cleanSnaps=snaps.slice(-8);
+ Forge.state.cfg=cfg;Forge.state.files=files;Forge.state.hist=hist;Forge.state.snaps=snaps;
+ S('forge.cfg',cleanCfg);S('forge.files',cleanFiles);S('forge.hist',cleanHist);S('forge.snaps',cleanSnaps);
+ Forge.events.emit('project:saved',{fileCount:Object.keys(cleanFiles).length,histCount:cleanHist.length});
+}
 // tabs
-$('#nav').onclick=e=>{const t=e.target.dataset.t;if(!t)return;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b===e.target));document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.id==='t-'+t));if(t==='prev')render();if(t==='code')showCode();if(t==='set')settings()};
+$('#nav').onclick=e=>{const t=e.target.dataset.t;if(!t)return;Forge.state.ui.activeTab=t;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b===e.target));document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.id==='t-'+t));if(t==='prev')render();if(t==='code'){showCode();if(Forge.ide&&typeof Forge.ide.onActivate==='function')Forge.ide.onActivate()}if(t==='set')settings();Forge.events.emit('tab:changed',{tab:t})};
 function goto(t){document.querySelector(`nav button[data-t=${t}]`).click()}
 // chat ui
-function add(cls,txt){const d=document.createElement('div');d.className='msg '+cls;d.textContent=txt;$('#log').appendChild(d);$('#log').scrollTop=1e9;return d}
-function redraw(){$('#log').innerHTML='';if(!hist.length)add('sys','Tell me what you want to make. In "Discuss" mode I plan it with you step by step. Switch to "Build" and I write the files. "Architect" mode designs a bigger system with you and gives you one piece of code at a time to test in your own editor. Add a free provider in Settings first.');hist.forEach(m=>{const d=add(m.role==='user'?'u':'a',m.content);if(m.role!=='user')fill(d,m.content)})}
+function add(cls,txt){const d=document.createElement('div');d.className='msg '+cls;d.textContent=redactSecrets(txt);$('#log').appendChild(d);$('#log').scrollTop=1e9;return d}
+function redraw(){$('#log').textContent='';if(!hist.length)add('sys','Tell me what you want to make. In "Discuss" mode I plan it with you step by step. Switch to "Build" and I write the files. "Architect" mode designs a bigger system with you and gives you one piece of code at a time to test in your own editor. Add a free provider in Settings first.');hist.forEach(m=>{const d=add(m.role==='user'?'u':'a',m.content);if(m.role!=='user')fill(d,m.content)})}
 function chips(d,txt){for(const f of parseFiles(txt)){const c=document.createElement('span');c.className='chip';c.textContent='✓ '+f.path;d.appendChild(c)}}
-function copyText(t){try{if(navigator.clipboard&&window.isSecureContext)return navigator.clipboard.writeText(t)}catch{}const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch{}a.remove();return Promise.resolve()}
-function fill(d,text){d.textContent='';const re=/```file:([^\n`]+)\n([\s\S]*?)\n```/g;let i=0,m;
+function fill(d,text){d.textContent='';const safeText=redactSecrets(text);const re=/```file:([^\n`]+)\n([\s\S]*?)\n```/g;let i=0,m;
  const txt=s=>{if(s.trim()){const p=document.createElement('div');p.style.whiteSpace='pre-wrap';p.textContent=s.trim();d.appendChild(p)}};
- while((m=re.exec(text))){txt(text.slice(i,m.index));i=re.lastIndex;const path=m[1].trim(),code=m[2];
+ while((m=re.exec(safeText))){txt(safeText.slice(i,m.index));i=re.lastIndex;const path=m[1].trim(),code=m[2];
   const c=document.createElement('div');c.className='card';const hd=document.createElement('div');hd.className='hd';
   const nm=document.createElement('b');nm.textContent=path;const bt=document.createElement('button');bt.textContent='Copy';
   bt.onclick=()=>copyText(code).then(()=>{bt.textContent='Copied ✓';setTimeout(()=>bt.textContent='Copy',1500)});
-  const dl=document.createElement('button');dl.textContent='Save';dl.onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([code]));a.download=path.split('/').pop();a.click()};
+  const dl=document.createElement('button');dl.textContent='Save';dl.onclick=()=>downloadBlob(path.split('/').pop(),code,'text/plain');
   hd.append(nm,bt,dl);const pre=document.createElement('pre');pre.textContent=code;
   if(/\.(py|js)$/.test(path)){const rb=document.createElement('button');rb.textContent='Run ▶';hd.append(rb);const ro=document.createElement('pre');ro.style.cssText='display:none;flex:none;max-height:25vh;border-top:1px solid #2a3040;color:#bde0ff';
-   rb.onclick=async()=>{ro.style.display='block';ro.textContent='running...';try{if(path.endsWith('.py')){const saved=files[path];files[path]=code;const r=await runPy(code);if(saved===undefined)delete files[path];else files[path]=saved;ro.textContent=(r.ok?'':'ERROR\n')+(r.out||'(finished, no output)')+'\n\n(Ran in your browser with Python. input() and OS-specific code will not work here.)'}else{const o=await runJs(code);ro.textContent=(o.join('\n')||'(no output)')+'\n\n(Ran in a browser sandbox. Node-only code like require() will not work here.)'}}catch(e){ro.textContent='Could not run: '+e.message}};c.append(hd,pre,ro)}else c.append(hd,pre);d.appendChild(c)}
- txt(text.slice(i))}
-function parseFiles(t){const out=[];const re=/```file:([^\n`]+)\n([\s\S]*?)\n```/g;let m;while((m=re.exec(t)))out.push({path:m[1].trim().replace(/^\/+/,''),content:m[2]});return out}
+   rb.onclick=async()=>{ro.style.display='block';ro.textContent='running...';try{if(path.endsWith('.py')){const tmpFiles=Object.assign({},files,{[path]:code});const r=await runPy(code,tmpFiles);ro.textContent=(r.ok?'':'ERROR\n')+(r.out||'(finished, no output)')+'\n\n(Ran in your browser with Python. input() and OS-specific code will not work here.)'}else{const o=await runJs(code);ro.textContent=(o.join('\n')||'(no output)')+'\n\n(Ran in a browser sandbox. Node-only code like require() will not work here.)'}}catch(e){const fe=Forge.errors.record(e,'INLINE_RUN_ERROR',{path});ro.textContent='Could not run: '+fe.message}};c.append(hd,pre,ro)}else c.append(hd,pre);d.appendChild(c)}
+ txt(safeText.slice(i))}
+function parseFiles(t){const out=[];const re=/```file:([^\n`]+)\n([\s\S]*?)\n```/g;let m;while((m=re.exec(t))){const path=m[1].trim().replace(/^\/+/,'');if(!path||UNSAFE_KEYS.has(path))continue;out.push({path,content:m[2]})}return out}
 function stripCode(t){return t.replace(/```file:([^\n`]+)\n[\s\S]*?\n```/g,(_,p)=>`[file: ${p.trim()}]`)}
 // prompts
 const SYS=`You are Forge, an expert software engineer who knows every programming language, framework and platform. You work with a non-expert user who may write Arabic or English: ALWAYS answer in the user's language.
@@ -63,69 +86,131 @@ const KINDS={gemini:{n:'Google Gemini',url:'',link:'https://aistudio.google.com/
  ollama:{n:'Ollama (your PC, uncapped)',url:'http://localhost:11434/v1',link:'https://ollama.com',key:0},
  lmstudio:{n:'LM Studio (your PC, uncapped)',url:'http://localhost:1234/v1',link:'https://lmstudio.ai',key:0},
  custom:{n:'Custom OpenAI-compatible',url:'',link:'',key:1}};
-function epName(e){return (e.label||KINDS[e.kind].n)}
-function ready(e){return e.on!==false&&e.model&&(!KINDS[e.kind].key||e.key)}
-const base=e=>(e.url||KINDS[e.kind].url).replace(/\/+$/,'');
+function epName(e){return (e.label||KINDS[e.kind]?.n||e.kind||'Provider')}
+function ready(e){return Boolean(e&&e.on!==false&&e.model&&KINDS[e.kind]&&(!KINDS[e.kind].key||hasApiKey(e)))}
+const base=e=>(e.url||(KINDS[e.kind]&&KINDS[e.kind].url)||'').replace(/\/+$/,'');
 async function listModels(e){
- if(e.kind==='gemini'){const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key='+encodeURIComponent(e.key));const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);return j.models.filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/','')).filter(n=>/gemini|gemma/.test(n)&&!/embed|image|tts|audio|live|robotics|vision/.test(n))}
- const h=e.key?{Authorization:'Bearer '+e.key}:{};const r=await fetch(base(e)+'/models',{headers:h});const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);
+ const apiKey=getApiKey(e);
+ if(e.kind==='gemini'){
+  let r,j;
+  try{r=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key='+encodeURIComponent(apiKey));j=await r.json()}
+  catch(x){throw Forge.errors.normalizeError(x,'PROVIDER_NETWORK_ERROR',{kind:e.kind})}
+  if(!r.ok)throw Forge.errors.normalizeError(new Error(j.error?.message||String(r.status)),'PROVIDER_API_ERROR',{kind:e.kind,status:r.status});
+  return j.models.filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/','')).filter(n=>/gemini|gemma/.test(n)&&!/embed|image|tts|audio|live|robotics|vision/.test(n))}
+ const h=apiKey?{Authorization:'Bearer '+apiKey}:{};
+ let r,j;
+ try{r=await fetch(base(e)+'/models',{headers:h});j=await r.json()}
+ catch(x){throw Forge.errors.normalizeError(x,'PROVIDER_NETWORK_ERROR',{kind:e.kind})}
+ if(!r.ok)throw Forge.errors.normalizeError(new Error(j.error?.message||String(r.status)),'PROVIDER_API_ERROR',{kind:e.kind,status:r.status});
  let l=(j.data||j.models||[]).map(m=>m.id||m.name);if(e.kind==='openrouter')l=l.filter(n=>n.endsWith(':free'));return l.filter(n=>!/whisper|tts|guard|embed|playai|moderation/.test(n))}
 function pick(k,l){const pref=k==='gemini'?[/2\.5-flash$/,/flash/]:k==='groq'?[/llama-3\.3-70b/,/70b/,/qwen/]:k==='openrouter'?[/deepseek/,/nemotron-3-ultra/,/gemma-4-31b/,/qwen.*coder/,/llama.*70b/]:[/coder/,/qwen/,/llama/,/mistral/];for(const r of pref){const m=l.find(n=>r.test(n));if(m)return m}return l[0]}
 async function stream(e,messages,onTok,signal){
+ const apiKey=getApiKey(e);
  let url,headers={'Content-Type':'application/json'},body;
- if(e.kind==='gemini'){url=`https://generativelanguage.googleapis.com/v1beta/models/${e.model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(e.key)}`;
+ if(e.kind==='gemini'){url=`https://generativelanguage.googleapis.com/v1beta/models/${e.model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
   body={systemInstruction:{parts:[{text:messages[0].content}]},contents:messages.slice(1).map(m=>({role:m.role==='user'?'user':'model',parts:[{text:m.content}]})),generationConfig:{temperature:0.4}}}
- else{url=base(e)+'/chat/completions';if(e.key)headers.Authorization='Bearer '+e.key;body={model:e.model,messages,stream:true,temperature:0.4}}
- let r;try{r=await fetch(url,{method:'POST',headers,body:JSON.stringify(body),signal})}catch(x){if(x.name==='AbortError')throw x;const er=new Error(epName(e)+': cannot connect'+(/localhost|127\./.test(url)?' (is it running? CORS/origin allowed? see Settings)':' (network/CORS)'));er.status=0;throw er}
- if(!r.ok){let t='';try{t=(await r.text()).slice(0,300)}catch{}const er=new Error(`${epName(e)} ${r.status}: ${t}`);er.status=r.status;er.retryAfter=parseFloat(r.headers.get('retry-after'))||0;er.text=t;throw er}
+ else{url=base(e)+'/chat/completions';if(apiKey)headers.Authorization='Bearer '+apiKey;body={model:e.model,messages,stream:true,temperature:0.4}}
+ let r;try{r=await fetch(url,{method:'POST',headers,body:JSON.stringify(body),signal})}catch(x){if(x.name==='AbortError')throw x;const er=Forge.errors.normalizeError(new Error(epName(e)+': cannot connect'+(/localhost|127\./.test(url)?' (is it running? CORS/origin allowed? see Settings)':' (network/CORS)')),'PROVIDER_NETWORK_ERROR',{kind:e.kind});er.status=0;throw er}
+ if(!r.ok){let t='';try{t=redactSecrets((await r.text()).slice(0,300))}catch{}const er=Forge.errors.normalizeError(new Error(`${epName(e)} ${r.status}: ${t}`),'PROVIDER_HTTP_ERROR',{kind:e.kind,status:r.status});er.status=r.status;er.retryAfter=parseFloat(r.headers.get('retry-after'))||0;er.text=t;throw er}
  const rd=r.body.getReader(),dec=new TextDecoder();let buf='',got=false;
  for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});const lines=buf.split('\n');buf=lines.pop();
   for(const l of lines){if(!l.startsWith('data:'))continue;const d=l.slice(5).trim();if(!d||d==='[DONE]')continue;let j;try{j=JSON.parse(d)}catch{continue}
    const tok=e.kind==='gemini'?(j.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join(''):(j.choices?.[0]?.delta?.content||'');
-   if(j.error){const er=new Error(j.error.message||'stream error');er.status=429;throw er}if(tok){got=true;onTok(tok)}}}
- if(!got)throw new Error(epName(e)+': empty reply')}
+   if(j.error){const er=Forge.errors.normalizeError(new Error(j.error.message||'stream error'),'PROVIDER_STREAM_ERROR',{kind:e.kind});er.status=429;throw er}if(tok){got=true;onTok(tok)}}}
+ if(!got)throw Forge.errors.normalizeError(new Error(epName(e)+': empty reply'),'PROVIDER_EMPTY_REPLY',{kind:e.kind})}
 function cool(e,err){let s=60;if(err.status===429||err.status===402){const t=(err.text||'').toLowerCase();s=err.retryAfter||(/day|daily|quota|exhaust/.test(t)?3600:60);if(s>7200)s=7200}else if(err.status>=500||err.status===0)s=120;else if(err.status===401||err.status===403){s=86400}else s=300;e.until=Date.now()+s*1000;e.why=err.status===429?'cap hit':err.status===401||err.status===403?'bad key':'error '+err.status}
 const hhmm=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
-function statusLine(){const on=cfg.eps.filter(ready);const cd=on.filter(e=>e.until>Date.now());return on.length?`${on.length-cd.length}/${on.length} providers available`+(cd.length?` · capped: ${cd.map(e=>epName(e).split(' ')[0]+' until '+hhmm(e.until)).join(', ')}`:''):'no provider set up'}
-// preview
-function assemble(){let h=files['index.html'];if(h==null){const k=Object.keys(files).find(x=>/\.html?$/.test(x));if(!k)return null;h=files[k]}
- h=h.replace(/<link[^>]+href=["']([^"']+\.css)["'][^>]*>/g,(m,p)=>files[p]!=null?`<style>${files[p]}</style>`:m);
- h=h.replace(/<script([^>]*)src=["']([^"']+\.js)["']([^>]*)><\/script>/g,(m,a,p,b)=>files[p]!=null?`<script${a}${b}>${files[p].replace(/<\/script/g,'<\\/script')}<\/script>`:m);return h}
-function render(){const h=assemble();$('#frame').srcdoc=h??'<body style="font:16px system-ui;padding:20px;color:#444">No HTML page yet. Ask Forge to build something in Build mode.</body>';$('#runpy').style.display=files['main.py']!=null?'':'none'}
+function statusLine(){const on=cfg.eps.filter(ready);const cd=on.filter(e=>e.until>Date.now());return on.length?`${on.length-cd.length}/${on.length} providers available`+(cd.length?` · capped: ${cd.map(e=>epName(e).split(' ')[0]+' until '+hhmm(e.until)).join(', ')}`:''):'no provider set up (enter keys in Settings)'}
+// preview (accepts explicit fileMap so gateCheck never mutates global files)
+function assemble(fileMap=files){const fm=fileMap||files;let h=fm['index.html'];if(h==null){const k=Object.keys(fm).find(x=>/\.html?$/.test(x));if(!k)return null;h=fm[k]}
+ h=h.replace(/<link[^>]+href=["']([^"']+\.css)["'][^>]*>/g,(m,p)=>fm[p]!=null?`<style>${String(fm[p]).replace(/<\/style/gi,'<\\/style')}</style>`:m);
+ h=h.replace(/<script([^>]*)src=["']([^"']+\.js)["']([^>]*)><\/script>/g,(m,a,p,b)=>fm[p]!=null?`<script${a}${b}>${String(fm[p]).replace(/<\/script/gi,'<\\/script')}<\/script>`:m);return h}
+function render(){const h=assemble(files);$('#frame').srcdoc=h??'<body style="font:16px system-ui;padding:20px;color:#444">No HTML page yet. Ask Forge to build something in Build mode.</body>';$('#runpy').style.display=files['main.py']!=null?'':'none';Forge.events.emit('preview:rendered',{hasHtml:h!=null})}
 $('#reload').onclick=render;
-$('#runpy').onclick=async()=>{const o=$('#pyout');o.style.display='block';o.textContent='Loading Python (first time takes a few seconds)...\n';try{const r=await runPy(files['main.py']);o.textContent=(r.out||'(finished, no output)')}catch(e){o.textContent=e.message}};
-$('#undo').onclick=()=>{if(!snaps.length)return alert('Nothing to undo');files=snaps.pop();save();render()};
+$('#runpy').onclick=async()=>{const o=$('#pyout');o.style.display='block';o.textContent='Loading Python (first time takes a few seconds)...\n';try{const r=await runPy(files['main.py'],files);o.textContent=(r.out||'(finished, no output)')}catch(e){o.textContent=Forge.errors.record(e,'PYTHON_RUN_ERROR').message}};
+$('#undo').onclick=()=>{if(!snaps.length)return alert('Nothing to undo');files=sanitizeFilesMap(snaps.pop());save();render()};
 $('#dl').onclick=async()=>{if(!Object.keys(files).length)return alert('No files');
  try{if(!window.JSZip)await new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';s.onload=ok;s.onerror=no;document.head.appendChild(s)});
-  const z=new JSZip();for(const[p,c]of Object.entries(files))z.file(p,c);const b=await z.generateAsync({type:'blob'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='project.zip';a.click()}catch{alert('Could not build zip')}};
-// code view
+  const z=new JSZip();for(const[p,c]of Object.entries(files))z.file(p,redactSecrets(c));const b=await z.generateAsync({type:'blob'});downloadBlob('project.zip',b,'application/zip')}catch(e){Forge.errors.record(e,'ZIP_BUILD_ERROR');alert('Could not build zip')}};
+// code view (updates #files/#src safely and synchronizes the Phase 2 IDE workbench)
 let cur=null;
-function showCode(){const k=Object.keys(files);$('#files').innerHTML='';if(!k.length){$('#src').textContent='No files yet.';return}
- if(!cur||files[cur]==null)cur=k[0];k.forEach(p=>{const b=document.createElement('button');b.textContent=p;b.className=p===cur?'on':'';b.onclick=()=>{cur=p;showCode()};$('#files').appendChild(b)});$('#src').textContent=files[cur]}
-// settings
-function settings(){const b=$('#setbox');b.innerHTML=`<div class="small">Forge tries your providers top to bottom. When one hits its free limit it switches to the next and shows it in the top bar. If all are capped, your message waits in a queue and retries by itself. Keys stay only in this browser.</div>`;
- cfg.eps.forEach((e,i)=>{const K=KINDS[e.kind];const d=document.createElement('div');d.className='prov';
-  d.innerHTML=`<div class="row" style="padding:0"><b>${epName(e)}</b><span class="small sp">${e.until>Date.now()?'⏸ '+(e.why||'paused')+' until '+hhmm(e.until):(ready(e)?'● ready':'○ not set up')}</span><label style="margin:0"><input type="checkbox" ${e.on!==false?'checked':''}> on</label><button class="up">↑</button><button class="rm">✕</button></div>
-  ${e.kind==='custom'||K.url.startsWith('http://')?`<div><label>Base URL (OpenAI-compatible, ends with /v1)</label><input class="u" style="width:100%" value="${e.url||K.url}"></div>`:''}
-  ${K.key?`<div><label>API key ${K.link?`<a style="color:var(--a)" target="_blank" rel="noopener" href="${K.link}">(get a free key)</a>`:''}</label><input class="k" type="password" autocomplete="off" style="width:100%" value="${e.key||''}"></div>`:''}
-  <div><label>Model</label><select class="m" style="width:100%"><option>${e.model||'(load models first)'}</option></select></div>
-  <div class="row" style="padding:0"><button class="lm">Load models / test</button><span class="small msg2"></span></div>`;
-  const q=s=>d.querySelector(s);
-  q('input[type=checkbox]').onchange=ev=>{e.on=ev.target.checked;save()};
-  q('.up').onclick=()=>{if(i>0){[cfg.eps[i-1],cfg.eps[i]]=[cfg.eps[i],cfg.eps[i-1]];save();settings()}};
-  q('.rm').onclick=()=>{cfg.eps.splice(i,1);save();settings()};
-  if(q('.u'))q('.u').onchange=ev=>{e.url=ev.target.value.trim();save()};
-  if(q('.k'))q('.k').onchange=ev=>{e.key=ev.target.value.trim();save()};
-  q('.m').onchange=ev=>{e.model=ev.target.value;e.pinned=true;save()};
-  q('.lm').onclick=async()=>{const m=q('.msg2');if(q('.k'))e.key=q('.k').value.trim();if(q('.u'))e.url=q('.u').value.trim();m.textContent='loading...';
-   try{const l=await listModels(e);const s=q('.m');s.innerHTML=l.map(n=>`<option ${n===e.model?'selected':''}>${n}</option>`).join('');if(!l.includes(e.model)||(e.kind==='openrouter'&&!e.pinned))e.model=pick(e.kind,l);s.value=e.model;e.until=0;save();m.textContent=l.length+' models found. Connected.'}
-   catch(x){m.textContent='error: '+x.message.slice(0,140)+(/localhost|127\./.test(base(e))?' | For Ollama set OLLAMA_ORIGINS to this site and restart it.':'')}};
+function showCode(){const k=Object.keys(files);$('#files').textContent='';if(!k.length){$('#src').textContent='No files yet.';if(Forge.ide&&typeof Forge.ide.syncFromFiles==='function')Forge.ide.syncFromFiles();return}
+ if(!cur||files[cur]==null)cur=k[0];Forge.state.ui.activeFile=cur;k.forEach(p=>{const b=document.createElement('button');b.textContent=p;b.className=p===cur?'on':'';b.onclick=()=>{cur=p;showCode()};$('#files').appendChild(b)});$('#src').textContent=files[cur];
+ if(Forge.ide&&typeof Forge.ide.syncFromFiles==='function')Forge.ide.syncFromFiles()}
+// settings (safe DOM construction — renders registered panels then core endpoint editor)
+function settings(){const b=$('#setbox');b.textContent='';
+ const intro=document.createElement('div');intro.className='small';
+ intro.textContent='Forge tries your providers top to bottom. When one hits its free limit it switches to the next and shows it in the top bar. If all are capped, your message waits in a queue and retries by itself. Security: API keys are kept ONLY in memory for this tab session and cleared on reload (never saved to localStorage, IndexedDB, or exports). Note: in a pure browser app without a backend proxy, active session keys are still in browser JS memory while the page is open.';
+ b.appendChild(intro);
+ if(_hadPersistedKeys){const mig=document.createElement('div');mig.className='small err';mig.textContent='Legacy API keys previously stored in browser storage were removed for security. Please re-enter your key(s) for this session.';b.appendChild(mig)}
+ Forge.ui.renderSettingsPanels(b);
+ cfg.eps.forEach((e,i)=>{const K=KINDS[e.kind]||KINDS.custom;const d=document.createElement('div');d.className='prov';
+  const top=document.createElement('div');top.className='row';top.style.padding='0';
+  const title=document.createElement('b');title.textContent=epName(e);
+  const st=document.createElement('span');st.className='small sp';
+  st.textContent=e.until>Date.now()?'⏸ '+(e.why||'paused')+' until '+hhmm(e.until):(ready(e)?'● ready':'○ not set up');
+  const lblOn=document.createElement('label');lblOn.style.margin='0';
+  const chk=document.createElement('input');chk.type='checkbox';chk.checked=e.on!==false;
+  lblOn.append(chk,' on');
+  const upBtn=document.createElement('button');upBtn.className='up';upBtn.textContent='↑';
+  const rmBtn=document.createElement('button');rmBtn.className='rm';rmBtn.textContent='✕';
+  top.append(title,st,lblOn,upBtn,rmBtn);d.appendChild(top);
+
+  let urlIn=null;
+  if(e.kind==='custom'||K.url.startsWith('http://')){
+   const wrap=document.createElement('div');const l=document.createElement('label');l.textContent='Base URL (OpenAI-compatible, ends with /v1)';
+   urlIn=document.createElement('input');urlIn.className='u';urlIn.style.width='100%';urlIn.value=e.url||K.url;
+   wrap.append(l,urlIn);d.appendChild(wrap)}
+
+  let keyIn=null;
+  if(K.key){
+   const wrap=document.createElement('div');const l=document.createElement('label');l.append('API key ');
+   if(K.link&&isSafeHttpUrl(K.link)){const a=document.createElement('a');a.style.color='var(--a)';a.target='_blank';a.rel='noopener noreferrer';a.href=K.link;a.textContent='(get a free key)';l.appendChild(a)}
+   const rowK=document.createElement('div');rowK.className='row';rowK.style.padding='0';
+   keyIn=document.createElement('input');keyIn.className='k';keyIn.type='password';keyIn.autocomplete='off';keyIn.style.flex='1';
+   const curKey=getApiKey(e);
+   keyIn.placeholder=curKey?`Active in memory (${maskApiKey(curKey)}) — enter to replace`:'Enter key (memory only, cleared on reload)';
+   rowK.appendChild(keyIn);
+   if(curKey){const clrK=document.createElement('button');clrK.type='button';clrK.textContent='Clear';clrK.onclick=()=>{clearApiKey(e);$('#stat').textContent=statusLine();settings()};rowK.appendChild(clrK)}
+   wrap.append(l,rowK);d.appendChild(wrap)}
+
+  const mWrap=document.createElement('div');const mLbl=document.createElement('label');mLbl.textContent='Model';
+  const mSel=document.createElement('select');mSel.className='m';mSel.style.width='100%';
+  mSel.appendChild(new Option(e.model||'(load models first)',e.model||''));
+  mWrap.append(mLbl,mSel);d.appendChild(mWrap);
+
+  const act=document.createElement('div');act.className='row';act.style.padding='0';
+  const lmBtn=document.createElement('button');lmBtn.className='lm';lmBtn.textContent='Load models / test';
+  const msg2=document.createElement('span');msg2.className='small msg2';
+  act.append(lmBtn,msg2);d.appendChild(act);
+
+  chk.onchange=ev=>{e.on=ev.target.checked;save();$('#stat').textContent=statusLine()};
+  upBtn.onclick=()=>{if(i>0){[cfg.eps[i-1],cfg.eps[i]]=[cfg.eps[i],cfg.eps[i-1]];save();settings()}};
+  rmBtn.onclick=()=>{clearApiKey(e);cfg.eps.splice(i,1);save();settings()};
+  if(urlIn)urlIn.onchange=ev=>{e.url=ev.target.value.trim();save()};
+  if(keyIn)keyIn.onchange=ev=>{const v=ev.target.value.trim();if(v){setApiKey(e,v);ev.target.value='';ev.target.placeholder=`Active in memory (${maskApiKey(v)}) — enter to replace`;$('#stat').textContent=statusLine()}};
+  mSel.onchange=ev=>{e.model=ev.target.value;e.pinned=true;save()};
+  lmBtn.onclick=async()=>{
+   if(keyIn&&keyIn.value.trim()){setApiKey(e,keyIn.value.trim());keyIn.value='';keyIn.placeholder=`Active in memory (${maskApiKey(getApiKey(e))}) — enter to replace`}
+   if(urlIn)e.url=urlIn.value.trim();
+   msg2.textContent='loading...';
+   try{const l=await listModels(e);mSel.textContent='';l.forEach(n=>mSel.appendChild(new Option(n,n,false,n===e.model)));
+    if(!l.includes(e.model)||(e.kind==='openrouter'&&!e.pinned))e.model=pick(e.kind,l);
+    mSel.value=e.model;e.until=0;save();$('#stat').textContent=statusLine();msg2.textContent=l.length+' models found. Connected.'}
+   catch(x){const fe=Forge.errors.record(x,'LOAD_MODELS_ERROR',{kind:e.kind});msg2.textContent=redactSecrets('error: '+String(fe.message).slice(0,140))+(/localhost|127\./.test(base(e))?' | For Ollama set OLLAMA_ORIGINS to this site and restart it.':'')}};
   b.appendChild(d)});
- const a=document.createElement('div');a.className='row';a.style.padding='0';a.innerHTML='<select id="addk"></select><button id="addb">+ Add provider</button>';b.appendChild(a);
- $('#addk').innerHTML=Object.entries(KINDS).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join('');
- $('#addb').onclick=()=>{cfg.eps.push({kind:$('#addk').value,key:'',model:''});save();settings()};
- const n=document.createElement('div');n.className='small';n.innerHTML=`<b>Notes</b><br>• Free limits are per account/project and change. Making extra accounts to dodge limits can break a provider's rules, so Forge does not do that for you. For no cap use Ollama or LM Studio on your own PC.<br>• Ollama/LM Studio: from this page the browser must be allowed to call your PC. Ollama: set environment variable OLLAMA_ORIGINS to this site's address, then restart. LM Studio: enable "Serve on local network" and CORS in its server settings. This works from a browser on the same PC. From your phone, localhost is the phone itself, and an https page cannot call a plain http PC address, so use a secure tunnel (e.g. Cloudflare Tunnel or Tailscale Serve) to your PC.<br>• <b>Selling what you build</b>: Forge writes a THIRD_PARTY.md listing libraries and licences for every build. Check it. Prefer MIT/Apache/BSD libraries. Do not ship copyrighted art, music, fonts or brand names the AI may imitate. Use original, CC0, or properly licensed assets. Read each AI provider's terms on commercial use of outputs and on free-tier data use before you sell. AI output may not be copyrightable in some countries. This is a checklist, not legal advice.<br><br><button id="clr">Clear chat and project</button>`;b.appendChild(n);
- $('#clr').onclick=()=>{if(confirm('Delete current chat and files?')){files={};hist=[];snaps=[];save();redraw();render()}}}
-$('#newp').onclick=()=>{if(confirm('Start a new project? (current chat and files are deleted)')){files={};hist=[];snaps=[];save();redraw();render()}};
+ const a=document.createElement('div');a.className='row';a.style.padding='0';
+ const addSel=document.createElement('select');addSel.id='addk';
+ Object.entries(KINDS).forEach(([k,v])=>addSel.appendChild(new Option(v.n,k)));
+ const addBtn=document.createElement('button');addBtn.id='addb';addBtn.textContent='+ Add provider';
+ addBtn.onclick=()=>{cfg.eps.push({kind:addSel.value,model:''});save();settings()};
+ a.append(addSel,addBtn);b.appendChild(a);
+ const n=document.createElement('div');n.className='small';n.innerHTML=`<b>Notes</b><br>• Free limits are per account/project and change. Making extra accounts to dodge limits can break a provider's rules, so Forge does not do that for you. For no cap use Ollama or LM Studio on your own PC.<br>• Ollama/LM Studio: from this page the browser must be allowed to call your PC. Ollama: set environment variable OLLAMA_ORIGINS to this site's address, then restart. LM Studio: enable "Serve on local network" and CORS in its server settings. This works from a browser on the same PC. From your phone, localhost is the phone itself, and an https page cannot call a plain http PC address, so use a secure tunnel (e.g. Cloudflare Tunnel or Tailscale Serve) to your PC.<br>• <b>Security boundary</b>: API keys stay in memory only and are cleared on page reload. For shared devices or multi-user deployments, use a future optional backend proxy so keys never enter the browser.<br>• <b>Selling what you build</b>: Forge writes a THIRD_PARTY.md listing libraries and licences for every build. Check it. Prefer MIT/Apache/BSD libraries. Do not ship copyrighted art, music, fonts or brand names the AI may imitate. Use original, CC0, or properly licensed assets. Read each AI provider's terms on commercial use of outputs and on free-tier data use before you sell. AI output may not be copyrightable in some countries. This is a checklist, not legal advice.<br><br><button id="clr">Clear chat and project</button>`;b.appendChild(n);
+ $('#clr').onclick=()=>{if(confirm('Delete current chat and files?')){files={};hist=[];snaps=[];save();redraw();render();Forge.events.emit('project:cleared',{})}}}
+$('#newp').onclick=()=>{if(confirm('Start a new project? (current chat and files are deleted)')){files={};hist=[];snaps=[];save();redraw();render();Forge.events.emit('project:cleared',{})}};
 redraw();render();$('#stat').textContent=statusLine();setInterval(()=>{if(!busy)$('#stat').textContent=statusLine()},30000);
 if('serviceWorker' in navigator){/* no SW: plain static page, nothing to idle */}
+
+Forge.ai.KINDS=KINDS;Forge.ai.listModels=listModels;Forge.ai.pick=pick;Forge.ai.stream=stream;
+Forge.preview.assemble=assemble;Forge.preview.render=render;
+Forge.modules.register('app',{layer:'core-ui',responsibility:'Bootstrap, Chat/Code/Settings UI, provider transport, preview assembly',exports:['save','assemble','render','settings','add','fill','parseFiles']});

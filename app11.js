@@ -23,7 +23,12 @@ ask=async function(msgs,d,opt){
 // markdown stage files need no code review
 const _pc11=postChecks;postChecks=async function(fs,mode,auto){if($('#mode').value==='spec')return;return _pc11(fs,mode,auto)};
 // tasks.md -> step queue
-const _s11=settings;
-settings=function(){_s11();const q=$('#qbox');if(!q||!$('#qrun'))return;const b=document.createElement('button');b.textContent='Import tasks.md';
+Forge.ui.registerSettingsPanel('spec-queue-import',25,()=>{
+ const q=$('#qbox');if(!q||!$('#qrun')||$('#qimp'))return;
+ const b=document.createElement('button');b.id='qimp';b.textContent='Import tasks.md';
  b.onclick=()=>{const t=parseTasks(files['tasks.md']);if(!t.length){alert('No open tasks found in tasks.md. Use Spec mode to create it.');return}const n=qadd(t);alert(n+' task(s) added to the queue.')};
- $('#qrun').parentNode.appendChild(b)};
+ $('#qrun').parentNode.appendChild(b);
+});
+
+Forge.workflow.specStage=specStage;Forge.workflow.parseTasks=parseTasks;
+Forge.modules.register('app11',{layer:'workflow',responsibility:'Spec-driven development stages (RULES/spec/plan/tasks/CONVERGE) and task import',exports:['specStage','parseTasks','SPEC_STAGES']});

@@ -26,3 +26,6 @@ ctx=function(){const total=Object.values(files).reduce((a,c)=>a+c.length,0);if(t
  const last=[...hist].reverse().find(m=>m.role==='user');const q=new Set(words(last?last.content:''));
  const r=repoMap(q);
  return `\n\nThis is a large project (${Object.keys(files).length} files, ${total} characters), so you get a REPO MAP of every file and the full text of only the most relevant files. Only edit files shown in full below, or create new files. If a change also needs a file that is only in the map, say which file in your answer so the user can include it. Never invent contents of files you cannot see.\n\nREPO MAP:\n${r.map}\n\nFiles shown in full:${r.full}\n${r.omit.length?'(Not shown in full: '+r.omit.slice(0,60).join(', ')+')':''}`};
+
+Forge.ai.symbolsOf=symbolsOf;Forge.ai.repoMap=repoMap;
+Forge.modules.register('app10',{layer:'ai-context',responsibility:'Symbol extraction and budget-aware repository map for large projects',exports:['symbolsOf','repoMap','relevance']});

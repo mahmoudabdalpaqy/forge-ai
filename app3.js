@@ -7,7 +7,7 @@ async function models(e){
  if(e.kind==='gemini'||e.kind==='groq'){
   if(!e.pool2||!e.pool2.length||Date.now()-(e.pool2At||0)>6*3600e3){try{const l=await listModels(e);
    const rk=n=>e.kind==='gemini'?(/2\.5-flash$/.test(n)?0:/flash$/.test(n)?1:/flash-lite/.test(n)?2:/gemma-?\d.*(27|31)b/.test(n)?3:/pro/.test(n)?4:5):(/gpt-oss-120b/.test(n)?0:/qwen/.test(n)?1:/llama-3\.3-70b/.test(n)?2:/gpt-oss-20b/.test(n)?3:/llama/.test(n)?4:5);
-   e.pool2=l.filter(n=>!/exp|thinking|preview-tts|safeguard|guard/.test(n)).sort((a,b)=>rk(a)-rk(b)).slice(0,6);e.pool2At=Date.now()}catch{}}
+   e.pool2=l.filter(n=>!/exp|thinking|preview-tts|safeguard|guard/.test(n)).sort((a,b)=>rk(a)-rk(b)).slice(0,6);e.pool2At=Date.now()}catch(err){Forge.errors.record(err,'MODEL_LIST_ERROR',{kind:e.kind})}}
   const p=e.pool2||[];if(!p.length)return[e.model];if(!e.pinned){e.model=p[0];return p}return[e.model,...p.filter(n=>n!==e.model)]}
  return[e.model]}
 async function chainList(){const L=[];for(const e of cfg.eps){if(!ready(e)||e.until>Date.now())continue;let ms;try{ms=await models(e)}catch{ms=[e.model]}
@@ -31,15 +31,15 @@ async function ask(msgs,d,opt){opt=opt||{};let carry='',stopped=false;
    try{await stream(Object.assign({},e,{model:m}),mm,t=>{got+=t;d.textContent=carry+got;$('#log').scrollTop=1e9},ctl.signal);
     e.model=e.pinned?e.model:e.model;lastWho={label,key:cfg.eps.indexOf(e)+'|'+m,ep:cfg.eps.indexOf(e)};return{out:carry+got,ok:true,stopped:false,who:label}}
    catch(x){if(x.name==='AbortError'){stopped=true;const o=carry+got;if(!o)d.textContent='(stopped)';return{out:o,ok:!!o,stopped:true}}
-    failIt(e,m,x,it.n||1);save();
+    failIt(e,m,x,it.n||1);save();const fe=Forge.errors.record(x,'MODEL_CHAIN_FAIL',{label,status:x.status});
     if(got.length>40){carry=trimOpen(carry+got);d.textContent=carry;add('sys err',`🔁 ${label} stopped mid-answer (${x.status===429?'limit':'error '+(x.status||'network')}). Handing the work so far to the next model, which continues without restarting.`)}
-    else add('sys err',`${label}: ${String(x.message).slice(0,140)} → trying the next model`)}}
+    else add('sys err',`${label}: ${fe.message.slice(0,140)} → trying the next model`)}}
   if(opt.list)return{out:'',ok:false,stopped:false}}
  return{out:carry,ok:false,stopped:true}}
 // collaboration
 const DBG_SYS='You are a senior debugger called in by another AI model that is stuck or whose code fails. Find the root cause. Reply with: 1) a short diagnosis (2-4 lines), 2) the COMPLETE corrected files, each in a fenced block whose info string is file:PATH. Change only what is needed. Answer in the language the user writes in.';
-async function runCheck(){if(files['index.html']||Object.keys(files).some(k=>/\.html?$/.test(k))){const o=await checkWeb();return o?o.filter(x=>/^ERROR/.test(x)):null}
- if(files['main.py']){const r=await runPy(files['main.py']);return r.ok?[]:[r.out]}return null}
+async function runCheck(fileMap=files){const fm=fileMap||files;if(fm['index.html']||Object.keys(fm).some(k=>/\.html?$/.test(k))){const o=await checkWeb(fm);return o?o.filter(x=>/^ERROR/.test(x)):null}
+ if(fm['main.py']){const r=await runPy(fm['main.py'],fm);return r.ok?[]:[r.out]}return null}
 async function collab(problem){let prev=lastWho;
  for(let i=1;i<=3;i++){
   const L=(await chainList());const other=L.filter(x=>prev&&(cfg.eps.indexOf(x.e)+'|'+x.m)!==prev.key);
@@ -56,7 +56,7 @@ async function collab(problem){let prev=lastWho;
   if(!fx.length){add('sys err',`⛔ Stopped: ${r.who} gave advice but no corrected files, so nothing was applied.`);return false}
   snaps.push(JSON.parse(JSON.stringify(files)));for(const f of fx)files[f.path]=f.content;save();render();
   add('sys',`✅ Applied ${r.who}'s fix to ${fx.map(f=>f.path).join(', ')}. Re-running the check...`);
-  const errs=await runCheck();
+  const errs=await runCheck(files);
   if(errs===null||!errs.length){add('sys','✓ Fixed after '+i+' round(s): '+A+' → '+r.who+'. Still test it yourself.');return true}
   problem=errs.slice(0,4).join('\n');prev=lastWho;add('sys err','Still failing:\n'+problem.slice(0,300))}
  add('sys err','⛔ Stopped after 3 rounds: still failing. Remaining error:\n'+problem.slice(0,400)+'\nTry "Undo last build" or describe what you see.');return false}
@@ -68,7 +68,7 @@ async function postChecks(fs,mode,auto){
   else{const fx=parseFiles(r.out);if(fx.length){snaps.push(JSON.parse(JSON.stringify(files)));for(const f of fx)files[f.path]=f.content}fill(rd,'🔍 Specialist review by '+r.who+' (fixes applied to the files below):\n'+r.out);if(tail&&tail.role==='assistant')tail.content+='\n\n[Reviewer fixes]\n'+r.out}}
  else if(!r.stopped)rd.textContent='(review skipped: no provider answered)';
  save();if(r.stopped||mode!=='build')return;
- const errs=await runCheck();if(errs===null)return;
+ const errs=await runCheck(files);if(errs===null)return;
  if(!errs.length){add('sys','✓ Ran it: no errors in the first seconds. Still try it yourself.');return}
  add('sys err','⚠ Runtime check found errors:\n'+errs.slice(0,4).join('\n').slice(0,500));
  await collab(errs.slice(0,4).join('\n'))}
@@ -76,12 +76,30 @@ async function postChecks(fs,mode,auto){
 const CAT=[['gemini','Google Gemini','Free tier, no card (limits shown in AI Studio)','https://aistudio.google.com/apikey'],['groq','Groq','Free plan, no card (gpt-oss, Qwen; limits in console)','https://console.groq.com/keys'],['openrouter','OpenRouter','Free ":free" models, ~20/min and 50/day, no card','https://openrouter.ai/keys'],['ollama','Ollama (your PC)','Uncapped, free, runs on your computer','https://ollama.com'],['lmstudio','LM Studio (your PC)','Uncapped, free, runs on your computer','https://lmstudio.ai']];
 const NO=[['Cerebras','needs a payment method (trial credit only)','https://inference-docs.cerebras.ai/support/rate-limits'],['Mistral','API needs billing activation','https://docs.mistral.ai/admin/billing-usage/usage-limits/'],['GitHub Models, NVIDIA NIM, Cloudflare Workers AI, SambaNova','block calls from a web page (no CORS), so Forge cannot use them without your own proxy','https://build.nvidia.com']];
 function light(k){const r=cfg.eps.filter(e=>e.kind===k&&ready(e));if(!r.length)return['⚪','not set up'];const n=Date.now();if(r.some(e=>!(e.until>n)))return['🟢','ready'];const e=r[0];return[e.why==='bad key'?'🔴':'🟡',(e.why||'paused')+' until '+hhmm(e.until)]}
-const _settings=settings;
-settings=function(){_settings();const d=document.createElement('div');d.className='prov';
- d.innerHTML='<b>Providers</b> <span class="small">(one key each, made by you, free only)</span>'+CAT.map(([k,n,t,l])=>{const[a,s]=light(k);return`<div class="row" style="padding:2px 0"><span>${a}</span><span style="flex:1"><b>${n}</b> <span class="small">${t} · ${s}</span></span><a style="color:var(--a)" target="_blank" rel="noopener" href="${l}">${k==='ollama'||k==='lmstudio'?'install':'get key'}</a></div>`}).join('')+'<div class="small" style="margin-top:6px"><b>Not supported as free:</b><br>'+NO.map(([n,t,l])=>`• ${n}: ${t} <a style="color:var(--a)" target="_blank" rel="noopener" href="${l}">source</a>`).join('<br>')+'<br>Order = chain order. If a model stops mid-build, the next one continues from the work so far. Add the provider below, paste its key, tap "Load models / test".</div>';
- $('#setbox').prepend(d)};
+
+Forge.ui.registerSettingsPanel('providers-status',40,box=>{
+ const d=document.createElement('div');d.className='prov';
+ const hdr=document.createElement('div');const hb=document.createElement('b');hb.textContent='Providers';const hs=document.createElement('span');hs.className='small';hs.textContent=' (one key each, made by you, free only)';hdr.append(hb,hs);d.appendChild(hdr);
+ for(const[k,n,t,l]of CAT){const[a,s]=light(k);const row=document.createElement('div');row.className='row';row.style.padding='2px 0';
+  const ic=document.createElement('span');ic.textContent=a;
+  const info=document.createElement('span');info.style.flex='1';const nb=document.createElement('b');nb.textContent=n;const sm=document.createElement('span');sm.className='small';sm.textContent=' '+t+' · '+s;info.append(nb,sm);
+  row.append(ic,info);
+  if(isSafeHttpUrl(l)){const link=document.createElement('a');link.style.color='var(--a)';link.target='_blank';link.rel='noopener noreferrer';link.href=l;link.textContent=(k==='ollama'||k==='lmstudio')?'install':'get key';row.appendChild(link)}
+  d.appendChild(row)}
+ const foot=document.createElement('div');foot.className='small';foot.style.marginTop='6px';
+ const nb2=document.createElement('b');nb2.textContent='Not supported as free:';foot.appendChild(nb2);
+ for(const[n,t,l]of NO){foot.appendChild(document.createElement('br'));foot.append('• '+n+': '+t+' ');
+  if(isSafeHttpUrl(l)){const link=document.createElement('a');link.style.color='var(--a)';link.target='_blank';link.rel='noopener noreferrer';link.href=l;link.textContent='source';foot.appendChild(link)}}
+ foot.appendChild(document.createElement('br'));
+ foot.append('Order = chain order. If a model stops mid-build, the next one continues from the work so far. Add the provider below, paste its key, tap "Load models / test".');
+ d.appendChild(foot);
+ box.appendChild(d);
+});
 // second-opinion button
 (function(){const b=document.createElement('button');b.textContent='🤝 Second opinion';b.style.cssText='padding:4px 8px;font-size:13px';
  b.onclick=async()=>{if(busy)return;if(!Object.keys(files).length)return alert('Build something first');const t=$('#inp').value.trim()||'The user says the last result is wrong, incomplete or stuck. Review the files and fix what is broken.';$('#inp').value='';add('u','🤝 '+t);
-  busy=true;$('#send').textContent='Stop';ctl=new AbortController();try{const errs=await runCheck();await collab(t+(errs&&errs.length?'\nOutput check errors:\n'+errs.slice(0,4).join('\n'):''))}finally{busy=false;$('#send').textContent='Send';$('#stat').textContent=statusLine();save()}};
+  busy=true;Forge.state.setBusy(true);$('#send').textContent='Stop';ctl=new AbortController();try{const errs=await runCheck(files);await collab(t+(errs&&errs.length?'\nOutput check errors:\n'+errs.slice(0,4).join('\n'):''))}finally{busy=false;Forge.state.setBusy(false);$('#send').textContent='Send';$('#stat').textContent=statusLine();save()}};
  const q=$('#bar').previousElementSibling;if(q)q.appendChild(b)})();
+
+Forge.ai.chainList=chainList;Forge.ai.ask=ask;Forge.ai.collab=collab;Forge.preview.runCheck=runCheck;
+Forge.modules.register('app3',{layer:'ai-orchestration',responsibility:'Multi-provider chain, mid-build handoff, second-opinion debugger, provider status panel',exports:['chainList','ask','runCheck','collab']});

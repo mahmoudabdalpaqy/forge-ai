@@ -1,8 +1,10 @@
 // app12: free-model routing. (a) quick retry once on 5xx/network errors before a model is put on cooldown (429 is never retried: it means the free cap),
 // (b) step-aware ordering: cheap steps (rules, tasks) try small/local models first, hard steps (build, plan, debug) try the strongest first,
 // (c) models that failed 3 times in a row recently are tried last. The existing provider chain, cooldowns and mid-answer hand-over stay as they are.
-let routeHint='';const MSK='forge.mstats';let MST=(()=>{try{return JSON.parse(LS.getItem(MSK)||'{}')}catch{return{}}})();
-function mstSave(){try{LS.setItem(MSK,JSON.stringify(MST))}catch{}}
+let routeHint='';const MSK='forge.mstats';
+let MST=(()=>{const v=Forge.storage.readJson(MSK,{});return v&&typeof v==='object'&&!Array.isArray(v)?v:{}})();
+Forge.state.modelStats=MST;
+function mstSave(){Forge.storage.writeJson(MSK,MST);Forge.state.modelStats=MST;Forge.events.emit('routing:stats-updated',{keys:Object.keys(MST).length})}
 function mkey(e,m){return e.kind+'|'+m}
 function strength(e,m){const n=(m||'').toLowerCase();let s=1;
  const loc=e.kind==='ollama'||e.kind==='lmstudio';
@@ -33,3 +35,6 @@ const _ask12=ask;
 ask=async function(msgs,d,opt){const sys=msgs&&msgs[0]&&typeof msgs[0].content==='string'?msgs[0].content:'';
  routeHint=/STAGE [14] of 5: (PROJECT RULES|TASKS)/.test(sys)?'cheap':(sys.startsWith(SYS.slice(0,60))||sys.startsWith('You are the ARCHITECT')||sys.startsWith('You are a senior debugger')?'hard':'');
  try{const r=await _ask12(msgs,d,opt);if(r&&r.ok&&typeof lastWho!=='undefined')noteOk(lastWho);return r}finally{routeHint=''}};
+
+Forge.ai.strength=strength;Forge.ai.recentlyBad=recentlyBad;
+Forge.modules.register('app12',{layer:'ai-orchestration',responsibility:'Step-aware free-model routing, transient retry, and failure streak tracking',exports:['strength','cheapFirst','recentlyBad']});
