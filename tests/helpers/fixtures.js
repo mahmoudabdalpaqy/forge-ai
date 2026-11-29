@@ -37,6 +37,7 @@ const FORGE_SCRIPTS = [
   'brain/brains-ui.js',
   'brain/brain-factory.js',
   'brain/factory-ui.js',
+  'brain/skill-registry.js',
 ];
 
 function parseSimpleAttr(raw, name) {

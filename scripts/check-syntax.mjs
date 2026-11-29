@@ -36,6 +36,7 @@ const files = [
   'brain/brains-ui.js',
   'brain/brain-factory.js',
   'brain/factory-ui.js',
+  'brain/skill-registry.js',
   'scripts/check-syntax.mjs',
   'scripts/validate-local-models.mjs',
   'tests/helpers/fixtures.js',
