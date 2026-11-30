@@ -12,8 +12,6 @@
   var css = [
     '#forge-bg{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:radial-gradient(120% 90% at 70% 10%,#14233f 0%,#0c1424 45%,#080b12 100%)}',
     '#forge-bg canvas{position:absolute;inset:0;width:100%;height:100%;display:block}',
-    '#forge-bg .bgi{position:absolute;inset:0;background-size:cover;background-position:center;opacity:0;transition:opacity 1.6s ease;will-change:opacity}',
-    '#forge-bg .bgi.on{opacity:.92}',
     '#forge-bg .vig{position:absolute;inset:0;background:radial-gradient(ellipse 80% 80% at 50% 50%,rgba(0,0,0,0) 40%,rgba(0,0,0,.6) 100%)}',
     '#forge-bg .scrim{position:absolute;inset:0;background:linear-gradient(180deg,rgba(6,10,20,.50),rgba(6,10,20,.28) 40%,rgba(6,10,20,.55))}',
     '#forge-bg .flow{stroke-dasharray:6 14;animation:fb-flow 7s linear infinite}',
@@ -506,63 +504,6 @@
     doc.head.appendChild(st);
 
     var bgEl = buildBackground(); doc.body.insertBefore(bgEl, doc.body.firstChild); if (bgEl._start) bgEl._start();
-
-    // User background images: picked in Settings, kept only on this device (IndexedDB), never uploaded.
-    var BG = { urls: [], i: -1, timer: null, front: null, sec: 12 };
-    (function () {
-      var l1 = doc.createElement('div'), l2 = doc.createElement('div'); l1.className = 'bgi'; l2.className = 'bgi';
-      var vg = bgEl.querySelector('.vig'); bgEl.insertBefore(l1, vg); bgEl.insertBefore(l2, vg); BG.layers = [l1, l2];
-    })();
-    function idb(cb) {
-      try { var rq = root.indexedDB.open('forge-bg', 1); rq.onupgradeneeded = function () { rq.result.createObjectStore('imgs', { autoIncrement: true }); }; rq.onsuccess = function () { cb(null, rq.result); }; rq.onerror = function () { cb(rq.error); }; } catch (e) { cb(e); }
-    }
-    function bgLoad(done) {
-      idb(function (err, db) { if (err) return done && done([]); var out = []; var tx = db.transaction('imgs', 'readonly'); var cur = tx.objectStore('imgs').openCursor();
-        cur.onsuccess = function () { var c = cur.result; if (c) { out.push({ key: c.key, blob: c.value }); c.continue(); } else { db.close(); done && done(out); } }; cur.onerror = function () { done && done([]); }; });
-    }
-    function bgApply(list) {
-      BG.urls.forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) { } });
-      BG.urls = list.map(function (x) { return URL.createObjectURL(x.blob); });
-      clearInterval(BG.timer); BG.i = -1;
-      if (!BG.urls.length) { BG.layers.forEach(function (l) { l.className = 'bgi'; l.style.backgroundImage = ''; }); return; }
-      bgNext(); if (BG.urls.length > 1) BG.timer = setInterval(function () { if (!doc.hidden) bgNext(); }, BG.sec * 1000);
-    }
-    function bgNext() {
-      BG.i = (BG.i + 1) % BG.urls.length; var nxt = BG.layers[BG.front === BG.layers[0] ? 1 : 0], old = BG.front;
-      nxt.style.backgroundImage = 'url("' + BG.urls[BG.i] + '")'; nxt.className = 'bgi on'; if (old) old.className = 'bgi'; BG.front = nxt;
-    }
-    function bgShrink(file, cb) {
-      var im = new Image(), u = URL.createObjectURL(file);
-      im.onload = function () { var k = Math.min(1, 1280 / Math.max(im.width, im.height)), c = doc.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
-        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(u); c.toBlob(function (b) { cb(b); }, 'image/jpeg', 0.72); };
-      im.onerror = function () { URL.revokeObjectURL(u); cb(null); }; im.src = u;
-    }
-    function bgSave(files, done) {
-      var arr = [].slice.call(files).filter(function (f) { return /^image\//.test(f.type); }), blobs = [];
-      (function nx() { if (!arr.length) return put(); bgShrink(arr.shift(), function (b) { if (b) blobs.push(b); nx(); }); })();
-      function put() { idb(function (err, db) { if (err) return done(false); var tx = db.transaction('imgs', 'readwrite'), st = tx.objectStore('imgs'); blobs.forEach(function (b) { st.add(b); });
-        tx.oncomplete = function () { db.close(); done(true); }; tx.onerror = function () { done(false); }; }); }
-    }
-    function bgClear(done) { idb(function (err, db) { if (err) return done(); var tx = db.transaction('imgs', 'readwrite'); tx.objectStore('imgs').clear(); tx.oncomplete = function () { db.close(); done(); }; }); }
-    try { var s0 = parseInt(root.localStorage.getItem('forge.bgsec'), 10); if (s0 >= 4) BG.sec = s0; } catch (e) { }
-    bgLoad(bgApply);
-    root.__forgeBg = BG;
-    function addBgSetting() {
-      var box = doc.querySelector('#setbox'); if (!box || box.querySelector('#bgi-row')) return;
-      var row = doc.createElement('div'); row.id = 'bgi-row'; row.style.cssText = 'margin:10px 0;padding:10px;border:1px solid #2a3040;border-radius:10px';
-      var lab = doc.createElement('div'); lab.textContent = 'Background images'; lab.style.cssText = 'font-weight:600;margin-bottom:6px';
-      var inp = doc.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true; inp.id = 'bgi-file';
-      var info = doc.createElement('div'); info.className = 'small'; info.id = 'bgi-info';
-      var sel = doc.createElement('select'); sel.id = 'bgi-sec';
-      [[6, 'Change every 6 seconds'], [12, 'Change every 12 seconds'], [30, 'Change every 30 seconds'], [60, 'Change every minute']].forEach(function (o) { var op = doc.createElement('option'); op.value = o[0]; op.textContent = o[1]; sel.appendChild(op); });
-      sel.value = String(BG.sec); sel.onchange = function () { BG.sec = parseInt(sel.value, 10); try { root.localStorage.setItem('forge.bgsec', String(BG.sec)); } catch (e) { } bgLoad(bgApply); };
-      var clr = doc.createElement('button'); clr.textContent = 'Remove my images'; clr.id = 'bgi-clear';
-      function refresh() { bgLoad(function (l) { info.textContent = l.length ? l.length + ' image(s) saved on this device only. They are never uploaded.' : 'No images yet. Pick photos from your phone. They stay on this device only and rotate automatically.'; }); }
-      inp.onchange = function () { info.textContent = 'Saving...'; bgSave(inp.files, function () { inp.value = ''; bgLoad(function (l) { bgApply(l); refresh(); }); }); };
-      clr.onclick = function () { bgClear(function () { bgApply([]); refresh(); }); };
-      row.appendChild(lab); row.appendChild(inp); row.appendChild(sel); row.appendChild(clr); row.appendChild(info); refresh();
-      var fx = box.querySelector('#fx-row'); if (fx && fx.nextSibling) box.insertBefore(row, fx.nextSibling); else box.insertBefore(row, box.firstChild);
-    }
     // Settings toggle: animated background quality (stored on this device only).
     function addFxSetting() {
       var box = doc.querySelector('#setbox'); if (!box || box.querySelector('#fx-row')) return;
@@ -577,7 +518,7 @@
       var note = doc.createElement('div'); note.className = 'small'; note.textContent = 'If the app feels heavy or slow to tap, choose Off.'; row.appendChild(note);
       box.insertBefore(row, box.firstChild);
     }
-    if (root.Forge && Forge.events && typeof Forge.events.on === 'function') Forge.events.on('tab:changed', function (p) { if (p && p.tab === 'set') { addFxSetting(); addBgSetting(); } });
+    if (root.Forge && Forge.events && typeof Forge.events.on === 'function') Forge.events.on('tab:changed', function (p) { if (p && p.tab === 'set') addFxSetting(); });
 
     var chat = doc.querySelector('#t-chat');
     var bar = doc.querySelector('#bar');
