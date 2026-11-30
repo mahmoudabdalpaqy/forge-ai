@@ -19,6 +19,10 @@ const EXPECTED_MODULES = [
   'app11',
   'app12',
   'app13',
+  'app14',
+  'app15',
+  'core/forge-engine',
+  'core/forge-hardening',
 ];
 
 test('all core and feature modules register cleanly with layer and exports metadata', () => {
