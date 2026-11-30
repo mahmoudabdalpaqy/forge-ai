@@ -8,6 +8,8 @@ const FORGE_SCRIPTS = [
   'core/forge-bus.js',
   'core/forge-storage.js',
   'core/forge-state.js',
+  'core/forge-engine.js',
+  'core/forge-hardening.js',
   'app.js',
   'app2.js',
   'app3.js',
@@ -21,6 +23,7 @@ const FORGE_SCRIPTS = [
   'app11.js',
   'app12.js',
   'app13.js',
+  'app14.js',
   'editor/editor-state.js',
   'editor/diagnostics.js',
   'editor/monaco-adapter.js',
@@ -38,6 +41,7 @@ const FORGE_SCRIPTS = [
   'brain/brain-factory.js',
   'brain/factory-ui.js',
   'brain/skill-registry.js',
+  'app15.js',
 ];
 
 function parseSimpleAttr(raw, name) {
