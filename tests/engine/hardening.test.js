@@ -52,6 +52,6 @@ test('#7 limits skip big or too many files; diff reports changes', () => {
   assert.deepEqual(J(H.diffFiles({ a: '1', b: '2', c: '3' }, { a: '1', b: 'x', d: '4' })), { added: ['d'], changed: ['b'], removed: ['c'] });
 });
 test('#3 vendored JSZip is the exact file jsDelivr publishes for 3.10.1', () => {
-  const h = crypto.createHash('sha256').update(fs.readFileSync('vendor/jszip-3.10.1.min.js')).digest('base64');
+  const h = crypto.createHash('sha256').update(fs.readFileSync('vendor/jszip-3.10.1.min.js', 'utf8').replace(/\n$/, '')).digest('base64'); // GitHub's web editor adds one final newline
   assert.equal(h, 'rMfkFFWoB2W1/Zx+4bgHim0WC7vKRVrq6FTeZclH1Z4=');
 });
