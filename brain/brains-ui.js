@@ -564,7 +564,7 @@
   ];
   for (const evt of LIVE_EVENTS) {
     Forge.events.on(evt, () => {
-      if (mounted) render();
+      if (mounted && !(Forge.state && Forge.state.ui && Forge.state.ui.activeTab && Forge.state.ui.activeTab !== 'brains')) render();
     });
   }
   Forge.events.on('tab:changed', data => {

@@ -648,7 +648,7 @@
   });
   for (const evt of ['brain:factory-registered', 'brain:version-pinned', 'brain:version-rolled-back', 'brain:template-saved']) {
     Forge.events.on(evt, () => {
-      if (mounted) render();
+      if (mounted && !(Forge.state && Forge.state.ui && Forge.state.ui.activeTab && Forge.state.ui.activeTab !== 'factory')) render();
     });
   }
 
